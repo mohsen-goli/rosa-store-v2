@@ -109,50 +109,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => write('rosa:cart', cart), [cart])
 
   // --------- wishlist (local + synced per user) ---------
-  const [wishlist, setWishlist] = useState<string[]>(() => read('rosa:wish', [] as string[]))
-  useEffect(() => write('rosa:wish', wishlist), [wishlist])
+  const [wishlist, setWishlist] = useState<string[]>(() =>
+    hasSupabase ? [] : read('rosa:wish', [] as string[]),
+  )
+  useEffect(() => {
+    if (!hasSupabase) write('rosa:wish', wishlist)
+  }, [wishlist])
 
   // --------- auth ---------
-  const [user, setUser] = useState<User | null>(() => read<User | null>('rosa:user', null))
-  useEffect(() => write('rosa:user', user), [user])
+  const [user, setUser] = useState<User | null>(() =>
+    hasSupabase ? null : read<User | null>('rosa:user', null),
+  )
+  useEffect(() => {
+    if (!hasSupabase) write('rosa:user', user)
+  }, [user])
 
-  // Hydrate from Supabase session if present
+  // Hydrate auth from the Supabase session event. In Supabase mode, do not
+  // trust a previously cached user from localStorage.
   useEffect(() => {
     if (!hasSupabase || !supabase) return
-    supabase.auth.getUser().then(({ data: { user: u } }) => {
-      if (u) setUser({
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
+      const u = session?.user
+      setUser(u ? {
         id: u.id,
         email: u.email ?? '',
         name: (u.user_metadata?.full_name as string) || (u.email?.split('@')[0] ?? 'User'),
-      })
-    })
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
-      if (session?.user) {
-        const u = session.user
-        setUser({
-          id: u.id,
-          email: u.email ?? '',
-          name: (u.user_metadata?.full_name as string) || (u.email?.split('@')[0] ?? 'User'),
-        })
-      } else {
-        setUser(null)
-      }
+      } : null)
     })
     return () => sub.subscription.unsubscribe()
   }, [])
 
-  // Pull remote wishlist on login
+  // Account data is user-scoped. Clear immediately on identity changes and
+  // replace it with the server response, including an empty response.
+  const [orders, setOrders] = useState<Order[]>(() =>
+    hasSupabase ? [] : read('rosa:orders', [] as Order[]),
+  )
   useEffect(() => {
-    if (!hasSupabase || !user?.id) return
-    fetchWishlist().then(ids => { if (ids.length > 0) setWishlist(ids) })
-  }, [user?.id])
+    if (!hasSupabase) write('rosa:orders', orders)
+  }, [orders])
 
-  // --------- orders ---------
-  const [orders, setOrders] = useState<Order[]>(() => read('rosa:orders', [] as Order[]))
-  useEffect(() => write('rosa:orders', orders), [orders])
   useEffect(() => {
-    if (!hasSupabase || !user?.id) return
-    fetchMyOrders().then(remote => { if (remote.length > 0) setOrders(remote) })
+    if (!hasSupabase) return
+    let cancelled = false
+    setWishlist([])
+    setOrders([])
+
+    if (!user?.id) {
+      return () => { cancelled = true }
+    }
+
+    Promise.all([fetchWishlist(), fetchMyOrders()])
+      .then(([remoteWishlist, remoteOrders]) => {
+        if (cancelled) return
+        setWishlist(remoteWishlist)
+        setOrders(remoteOrders)
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.warn('[rosa] account data fetch failed:', error)
+        }
+      })
+
+    return () => { cancelled = true }
   }, [user?.id])
 
   // --------- toasts ---------
