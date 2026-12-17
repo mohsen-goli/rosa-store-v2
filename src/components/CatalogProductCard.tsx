@@ -29,14 +29,22 @@ export default function CatalogProductCard({ product }: Props) {
   const { lang, t } = useI18n();
   const { market } = useCatalog();
   const { addItem } = useCart();
-  const { toast } = useStore();
+  const { toast, toggleWish, isWished } = useStore();
+  const wished = isWished(product.id);
 
   const variant =
     product.variants.find(
       (item) =>
         item.isActive &&
+        item.stock > 0 &&
         item.prices.some((price) => price.market === market),
-    ) ?? product.variants[0];
+    ) ??
+    product.variants.find(
+      (item) =>
+        item.isActive &&
+        item.prices.some((price) => price.market === market),
+    ) ??
+    product.variants[0];
 
   const price = variant?.prices.find((item) => item.market === market);
 
@@ -81,15 +89,25 @@ export default function CatalogProductCard({ product }: Props) {
   };
 
   return (
-    <article className="group relative bg-white rounded-2xl border border-ink-100 hover:border-brand-200 hover:shadow-xl hover:shadow-brand-100/40 transition-all overflow-hidden flex flex-col min-w-52.5 w-52.5">
+    <article className="group relative bg-white rounded-2xl border border-ink-100 hover:border-brand-200 hover:shadow-xl hover:shadow-brand-100/40 transition-all overflow-hidden flex flex-col w-full min-w-0">
       {badgeLabel && (
         <span className="absolute top-3 inset-s-3 z-10 bg-ink-900 text-white text-[10px] px-2 py-1 rounded-full font-semibold">
           {badgeLabel}
         </span>
       )}
 
+      <button
+        type="button"
+        onClick={() => toggleWish(product.id)}
+        aria-label={t("action.wishlist")}
+        aria-pressed={wished}
+        className={`absolute top-3 end-3 z-10 w-9 h-9 rounded-full bg-white/95 shadow grid place-items-center transition ${wished ? "text-brand-500" : "text-ink-500 hover:text-brand-500"}`}
+      >
+        <Heart className={`w-4 h-4 ${wished ? "fill-brand-500" : ""}`} />
+      </button>
+
       {discount > 0 && (
-        <span className="absolute top-3 inset-e-3 z-10 bg-brand-500 text-white text-xs px-2 py-1 rounded-full font-bold">
+        <span className="absolute top-14 inset-e-3 z-10 bg-brand-500 text-white text-xs px-2 py-1 rounded-full font-bold">
           {formatAmount(discount, lang)}% {t("action.off")}
         </span>
       )}

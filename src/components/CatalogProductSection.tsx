@@ -82,7 +82,7 @@ export default function CatalogProductSection({
           className="flex gap-3 p-5 overflow-x-auto no-scrollbar snap-x snap-mandatory"
         >
           {products.map((product) => (
-            <div key={product.id} className="snap-start">
+            <div key={product.id} className="snap-start w-[220px] sm:w-[240px] lg:w-[250px] shrink-0">
               <CatalogProductCard product={product} />
             </div>
           ))}

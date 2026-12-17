@@ -63,18 +63,35 @@ export default function ProductDetail() {
   const activeVariants =
     product?.variants.filter((variant) => variant.isActive) ?? [];
 
+  const defaultVariant =
+    activeVariants.find(
+      (variant) =>
+        variant.stock > 0 &&
+        variant.prices.some((price) => price.market === market),
+    ) ??
+    activeVariants.find((variant) =>
+      variant.prices.some((price) => price.market === market),
+    ) ??
+    activeVariants[0];
+
   const selectedVariant =
     activeVariants.find((variant) => variant.id === selectedVariantId) ??
-    activeVariants[0];
+    defaultVariant;
 
   const marketPrice = selectedVariant?.prices.find(
     (price) => price.market === market,
   );
 
   const finalPrice = marketPrice
-    ? Math.round(
-        marketPrice.amount * (1 - selectedVariant.discountPercent / 100),
-      )
+    ? marketPrice.currency === "USD"
+      ? Math.round(
+          marketPrice.amount *
+            (1 - selectedVariant.discountPercent / 100) *
+            100,
+        ) / 100
+      : Math.round(
+          marketPrice.amount * (1 - selectedVariant.discountPercent / 100),
+        )
     : null;
 
   const outOfStock = !selectedVariant || selectedVariant.stock <= 0;
