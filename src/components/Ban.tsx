@@ -7,13 +7,17 @@ const bannerFiles = [
   'rosa-banner-04.webp',
 ]
 
+const optimizedBannerFolder = 'optimized-20261217-v1'
+
 export default function Ban() {
   const client = supabase
   if (!client) return null
 
   const banners = bannerFiles.map((file, index) => ({
     file,
-    src: client.storage.from('ban').getPublicUrl(file).data.publicUrl,
+    src: client.storage
+      .from('ban')
+      .getPublicUrl(`${optimizedBannerFolder}/${file}`).data.publicUrl,
     alt: `ROSA Beauty promotional banner ${index + 1}`,
   }))
 
