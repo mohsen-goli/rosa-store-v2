@@ -167,6 +167,9 @@ export default function Hero() {
           key={currentSlide.id}
           src={currentSlide.image}
           alt={copy.title}
+          loading={i === 0 ? "eager" : "lazy"}
+          fetchPriority={i === 0 ? "high" : "auto"}
+          decoding="async"
           className="hero-slide-fade absolute inset-0 z-[1] block h-full w-full object-cover object-center"
           style={{
             transform: isRTL ? "scaleX(-1)" : "none",
