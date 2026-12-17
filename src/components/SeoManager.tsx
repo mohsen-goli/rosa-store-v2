@@ -56,6 +56,7 @@ export default function SeoManager() {
     let title = defaults.title;
     let description = defaults.description;
     let image = `${SITE}/favicon.svg`;
+    let canonicalPath = pathname;
     let robots = "index,follow,max-image-preview:large";
     let structured: Record<string, unknown> | null = {
       "@context": "https://schema.org", "@type": "WebSite",
@@ -78,6 +79,7 @@ export default function SeoManager() {
       const key = decodeURIComponent(pathname.split("/")[2] ?? "");
       const product = getProduct(key);
       if (product) {
+        canonicalPath = `/product/${product.slug}`;
         const translation = product.translations[lang];
         title = `${translation.title} | ${product.brandName} | Rosa Beauty`;
         description = (translation.description || (lang === "fa" ? `مشاهده مشخصات، قیمت و خرید ${translation.title} از رزا بیوتی.` : `Discover ${translation.title}, product details and current price at Rosa Beauty.`)).slice(0, 300);
@@ -92,7 +94,7 @@ export default function SeoManager() {
             "@type": "Offer", priceCurrency: price.currency,
             price: (price.amount * (1 - (variant?.discountPercent ?? 0) / 100)).toFixed(price.currency === "USD" ? 2 : 0),
             availability: variant && variant.stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
-            url: `${SITE}${pathname}`,
+            url: `${SITE}${canonicalPath}`,
           } : undefined,
         };
       }
@@ -112,7 +114,7 @@ export default function SeoManager() {
           headline: article.title, description, image: article.image,
           author: { "@type": "Person", name: article.author },
           publisher: { "@type": "Organization", name: "Rosa Beauty" },
-          mainEntityOfPage: `${SITE}${pathname}`, inLanguage: lang,
+          mainEntityOfPage: `${SITE}${canonicalPath}`, inLanguage: lang,
         };
       }
     } else if (["/cart", "/checkout", "/account", "/wishlist"].includes(pathname)) {
@@ -132,12 +134,12 @@ export default function SeoManager() {
     setMeta("og:type", structured?.["@type"] === "Product" ? "product" : "website", "property");
     setMeta("og:title", title, "property");
     setMeta("og:description", description, "property");
-    setMeta("og:url", `${SITE}${pathname}`, "property");
+    setMeta("og:url", `${SITE}${canonicalPath}`, "property");
     setMeta("og:image", image, "property");
     setMeta("twitter:card", "summary_large_image");
     setMeta("twitter:title", title);
     setMeta("twitter:description", description);
-    setCanonical(`${SITE}${pathname}`);
+    setCanonical(`${SITE}${canonicalPath}`);
     setStructuredData(structured);
   }, [pathname, lang, getProduct, market]);
 

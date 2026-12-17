@@ -1,8 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /cart
-Disallow: /checkout
-Disallow: /account
-Disallow: /wishlist
 
 Sitemap: https://rosa-store-v2.vercel.app/sitemap.xml
