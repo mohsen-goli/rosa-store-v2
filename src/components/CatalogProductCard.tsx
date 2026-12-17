@@ -29,7 +29,8 @@ export default function CatalogProductCard({ product }: Props) {
   const { lang, t } = useI18n();
   const { market } = useCatalog();
   const { addItem } = useCart();
-  const { toast } = useStore();
+  const { toast, toggleWish, isWished } = useStore();
+  const wished = isWished(product.id);
 
   const variant =
     product.variants.find(
@@ -95,8 +96,18 @@ export default function CatalogProductCard({ product }: Props) {
         </span>
       )}
 
+      <button
+        type="button"
+        onClick={() => toggleWish(product.id)}
+        aria-label={t("action.wishlist")}
+        aria-pressed={wished}
+        className={`absolute top-3 end-3 z-10 w-9 h-9 rounded-full bg-white/95 shadow grid place-items-center transition ${wished ? "text-brand-500" : "text-ink-500 hover:text-brand-500"}`}
+      >
+        <Heart className={`w-4 h-4 ${wished ? "fill-brand-500" : ""}`} />
+      </button>
+
       {discount > 0 && (
-        <span className="absolute top-3 inset-e-3 z-10 bg-brand-500 text-white text-xs px-2 py-1 rounded-full font-bold">
+        <span className="absolute top-14 inset-e-3 z-10 bg-brand-500 text-white text-xs px-2 py-1 rounded-full font-bold">
           {formatAmount(discount, lang)}% {t("action.off")}
         </span>
       )}
