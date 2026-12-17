@@ -113,7 +113,7 @@ export default function CatalogProductCard({ product }: Props) {
       )}
 
       <Link
-        to={`/product/${product.id}`}
+        to={`/product/${product.slug}`}
         className="aspect-square bg-gradient-to-br from-sand to-white overflow-hidden block"
       >
         {image?.url ? (
@@ -136,7 +136,7 @@ export default function CatalogProductCard({ product }: Props) {
         </div>
 
         <Link
-          to={`/product/${product.id}`}
+          to={`/product/${product.slug}`}
           className="text-[13px] text-ink-900 font-semibold leading-snug line-clamp-2 min-h-9 hover:text-brand-600"
         >
           {translation.title}

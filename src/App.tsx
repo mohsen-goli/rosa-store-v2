@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect } from "react";
-import { HashRouter, Routes, Route, useLocation } from "react-router-dom";
-
+import { BrowserRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import TopBar from "./components/TopBar";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import Toaster from "./components/Toaster";
+import SeoManager from "./components/SeoManager";
 
 const Home = lazy(() => import("./pages/Home"));
 const Shop = lazy(() => import("./pages/Shop"));
@@ -23,13 +23,21 @@ import { CatalogProvider } from "./CatalogContext";
 import { CartProvider } from "./CartContext";
 import { StoreProvider } from "./store";
 
+function LegacyHashRedirect() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const legacyPath = window.location.hash;
+    if (!legacyPath.startsWith("#/")) return;
+    navigate(`${legacyPath.slice(1)}${window.location.search}`, { replace: true });
+  }, [navigate]);
+  return null;
+}
+
 function ScrollToTop() {
   const { pathname } = useLocation();
-
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }, [pathname]);
-
   return null;
 }
 
@@ -38,17 +46,11 @@ function Shell() {
     <div className="min-h-screen flex flex-col bg-cream">
       <TopBar />
       <Header />
-
+      <LegacyHashRedirect />
       <ScrollToTop />
-
+      <SeoManager />
       <main className="flex-1 pb-6">
-        <Suspense
-          fallback={
-            <div className="min-h-[40vh] grid place-items-center text-sm text-ink-500" role="status">
-              Loading…
-            </div>
-          }
-        >
+        <Suspense fallback={<div className="min-h-[40vh] grid place-items-center text-sm text-ink-500" role="status">Loading…</div>}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/shop" element={<Shop />} />
@@ -66,7 +68,6 @@ function Shell() {
           </Routes>
         </Suspense>
       </main>
-
       <Footer />
       <Toaster />
     </div>
@@ -79,9 +80,7 @@ export default function App() {
       <CatalogProvider>
         <CartProvider>
           <StoreProvider>
-            <HashRouter>
-              <Shell />
-            </HashRouter>
+            <BrowserRouter><Shell /></BrowserRouter>
           </StoreProvider>
         </CartProvider>
       </CatalogProvider>
