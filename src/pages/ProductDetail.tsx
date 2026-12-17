@@ -63,9 +63,22 @@ export default function ProductDetail() {
   const activeVariants =
     product?.variants.filter((variant) => variant.isActive) ?? [];
 
+  // Match the product card: default to an in-stock variant with a price
+  // in the selected market, while keeping unavailable variants selectable.
+  const defaultVariant =
+    activeVariants.find(
+      (variant) =>
+        variant.stock > 0 &&
+        variant.prices.some((price) => price.market === market),
+    ) ??
+    activeVariants.find((variant) =>
+      variant.prices.some((price) => price.market === market),
+    ) ??
+    activeVariants[0];
+
   const selectedVariant =
     activeVariants.find((variant) => variant.id === selectedVariantId) ??
-    activeVariants[0];
+    defaultVariant;
 
   const marketPrice = selectedVariant?.prices.find(
     (price) => price.market === market,
