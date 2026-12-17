@@ -31,12 +31,21 @@ export default function CatalogProductCard({ product }: Props) {
   const { addItem } = useCart();
   const { toast } = useStore();
 
+  // Prefer a purchasable variant so the card does not appear out of stock
+  // when another active variant still has inventory in the current market.
   const variant =
     product.variants.find(
       (item) =>
         item.isActive &&
+        item.stock > 0 &&
         item.prices.some((price) => price.market === market),
-    ) ?? product.variants[0];
+    ) ??
+    product.variants.find(
+      (item) =>
+        item.isActive &&
+        item.prices.some((price) => price.market === market),
+    ) ??
+    product.variants[0];
 
   const price = variant?.prices.find((item) => item.market === market);
 
