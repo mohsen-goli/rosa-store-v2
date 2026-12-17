@@ -24,7 +24,7 @@ export default defineConfig(async ({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks(id) {
+          manualChunks(id: string) {
             if (!id.includes('node_modules')) return;
             if (id.includes('/react-dom/') || id.includes('/react/')) return 'react-vendor';
             if (id.includes('/react-router/')) return 'router-vendor';
