@@ -66,8 +66,8 @@ listed in §4.4. It needs no `repair` — the ledger row already exists.
 ## Verify before applying
 
 ```bash
-npm run verify            # 119 assertions, offline, no production access
-npm run verify:pricing    # 55 pure checks
+npm run verify            # 168 assertions, offline, no production access
+npm run verify:unit       # 104 pure checks
 npm run verify:migrations # 64 checks on a throw-away PostgreSQL 17.12
 ```
 

@@ -360,8 +360,8 @@ All five are **not applied**. They are additive and reversible.
 ### 5.1 Offline verification
 
 ```bash
-npm run verify            # 161 assertions, no network, no production access
-npm run verify:unit       # 97 pure checks: money maths, attempt persistence, RPC rollout
+npm run verify            # 168 assertions, no network, no production access
+npm run verify:unit       # 104 pure checks: money maths, attempt persistence, RPC rollout
 npm run verify:migrations # 64 checks against a throw-away PostgreSQL 17.12
 ```
 
@@ -376,7 +376,7 @@ directory, builds a fixture that mirrors the live table/column/ACL shape
 * new tables and functions not inheriting excessive grants
 * client-vs-server parity on 10 price cases plus the free-shipping boundary
 
-Last run on this branch: **97/97 + 64/64 = 161/161 passing.** The harness caught
+Last run on this branch: **104/104 + 64/64 = 168/168 passing.** The harness caught
 two real defects before review: `orders.idempotency_key` declared `text` against
 a `uuid` parameter, and the assumption that a default ACL can remove PostgreSQL's
 built-in `PUBLIC` EXECUTE on functions (it cannot — see §2.5).
@@ -563,11 +563,13 @@ it is fail-closed:
 | `PGRST202` / "could not find the function" on the first call | Wait 750 ms and retry once — this is usually a stale PostgREST schema cache, not a missing migration. |
 | Still missing on the retry | Throw `order_rpc_outdated`; the checkout page shows "order service is being updated". No order is placed. |
 | `VITE_ALLOW_LEGACY_ORDER_RPC=true` and still missing | Call the 3-arg overload once and log loudly that duplicate protection is off. Only for a supervised rollout. |
-| Caller has no key at all | Use the 3-arg overload once (legacy callers). |
+| Caller has no idempotency key | Throw `idempotency_required`. `DbOrderInput.idempotencyKey` is a required field, so this only fires for untyped callers — and it never reaches the 3-arg overload unless the opt-in above is set. |
 
 There is no silent degradation: a build either has idempotency or it tells the
-customer to retry, and the fallback is visible in the console and in
-`verify:unit`.
+customer to retry. The 3-arg overload is unreachable without
+`VITE_ALLOW_LEGACY_ORDER_RPC=true`; `verify:unit` proves it exhaustively by
+sweeping every (key, retries, error) combination without the flag and asserting
+the legacy action never appears.
 
 ---
 
@@ -605,7 +607,7 @@ customer to retry, and the fallback is visible in the console and in
 
 | # | Step | Gate |
 | --- | --- | --- |
-| 1 | `npm run verify` locally | 161/161 |
+| 1 | `npm run verify` locally | 168/168 |
 | 2 | Apply `20261218090000` | self-check passes; `orders.stock_released_at` non-null on exactly the 9 historical orders |
 | 3 | Apply `20261218091000` | self-check passes (aborts otherwise) |
 | 4 | Apply `20261218092000` | trigger present, enabled |
