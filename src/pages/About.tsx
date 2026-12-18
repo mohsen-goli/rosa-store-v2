@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Heart, Leaf, Sparkles } from 'lucide-react'
 import { useI18n } from '../i18n'
 
 export default function About() {
-  const { t, lang, dir } = useI18n()
+  const { t, dir } = useI18n()
   const Arrow = dir === 'rtl' ? ArrowLeft : ArrowRight
 
   const values = [
