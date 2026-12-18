@@ -8,7 +8,9 @@
     "build": "tsc -b && node scripts/generate-sitemap.mjs && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "verify:migrations": "node scripts/verify-migrations.mjs"
+    "verify:migrations": "node --experimental-strip-types scripts/verify-migrations.mjs",
+    "verify:pricing": "node --experimental-strip-types scripts/verify-pricing.mjs",
+    "verify": "npm run verify:pricing && npm run verify:migrations"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
