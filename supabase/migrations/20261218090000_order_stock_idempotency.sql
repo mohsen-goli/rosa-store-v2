@@ -32,12 +32,15 @@
 --   * All stock writes happen inside the RPC transaction. Any later failure
 --     (snapshot insert, constraint) rolls the deduction back automatically.
 --
--- Apply order (all three migrations, in filename order, in ONE maintenance
--- window together with the frontend deploy):
---   20261218090000_order_stock_idempotency.sql  (this file)
---   20261218091000_least_privilege_grants.sql
---   20261218092000_profile_role_guard.sql
---   20261218093000_realtime_catalog_publication.sql
+-- Apply order: the five pending migrations, in filename order, in ONE
+-- maintenance window together with the frontend deploy (see the list above).
+--
+-- Pending set (1 of 5) — apply in this order:
+--   1. 20261218090000_order_stock_idempotency.sql  (this file)
+--   2. 20261218091000_least_privilege_grants.sql
+--   3. 20261218092000_profile_role_guard.sql
+--   4. 20261218093000_realtime_catalog_publication.sql
+--   5. 20261218094000_default_privileges.sql
 -- =============================================================================
 
 begin;

@@ -39,6 +39,13 @@
 --   the migration that creates it; a future function needs an explicit
 --   GRANT EXECUTE. This is the intended policy and is enforced by the self-check
 --   below plus the new-table test in scripts/verify-migrations.mjs.
+--
+-- Pending set (5 of 5) — apply in this order:
+--   1. 20261218090000_order_stock_idempotency.sql
+--   2. 20261218091000_least_privilege_grants.sql
+--   3. 20261218092000_profile_role_guard.sql
+--   4. 20261218093000_realtime_catalog_publication.sql
+--   5. 20261218094000_default_privileges.sql  (this file)
 -- =============================================================================
 
 begin;

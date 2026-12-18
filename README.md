@@ -23,14 +23,16 @@ but nothing is written to a database.
 ```bash
 npm run build          # tsc -b + sitemap + vite build
 npm run lint           # eslint
-npm run verify         # 119 offline assertions (see below)
+npm run verify         # 161 offline assertions (see below)
 ```
 
 `npm run verify` is the safety net for the money path and the pending
 migrations. It needs no network and never touches Supabase:
 
-* `npm run verify:pricing` — 55 pure checks on the shared money helpers and the
-  checkout idempotency key (`src/lib/pricing.ts`, `src/lib/checkout-key.ts`).
+* `npm run verify:unit` — 97 pure checks on the shared money helpers
+  (`src/lib/pricing.ts`), the persisted checkout attempt
+  (`src/lib/checkout-attempt.ts`) and the idempotency rollout policy
+  (`src/lib/order-rpc.ts`).
 * `npm run verify:migrations` — boots a throw-away PostgreSQL 17.12, applies
   every `supabase/migrations/20261218*` file and asserts 64 behaviours: stock
   deduction, retry de-duplication under a real race, exactly-once restock,
@@ -62,6 +64,8 @@ Read [`docs/database.md`](./docs/database.md) before touching the database.
      changes
    - `20261218093000_realtime_catalog_publication` — publishes the catalog
      tables the storefront subscribes to
+   - `20261218094000_default_privileges` — stops future objects in `public`
+     from inheriting `anon`/`authenticated` grants
 3. **Environment variables** — add them to `.env.local` and to your host
    (Vercel → Project Settings → Environment Variables):
 

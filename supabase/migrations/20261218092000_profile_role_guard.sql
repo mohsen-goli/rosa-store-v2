@@ -19,6 +19,13 @@
 -- The trigger is SECURITY INVOKER on purpose: a SECURITY DEFINER trigger would
 -- make `current_user` the function owner (postgres) and silently disable the
 -- check for every caller.
+--
+-- Pending set (3 of 5) — apply in this order:
+--   1. 20261218090000_order_stock_idempotency.sql
+--   2. 20261218091000_least_privilege_grants.sql
+--   3. 20261218092000_profile_role_guard.sql  (this file)
+--   4. 20261218093000_realtime_catalog_publication.sql
+--   5. 20261218094000_default_privileges.sql
 -- =============================================================================
 
 begin;

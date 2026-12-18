@@ -18,6 +18,13 @@
 --
 -- The matching frontend change (src/lib/catalog-db.ts) subscribes to exactly
 -- these two tables and debounces the refetch.
+--
+-- Pending set (4 of 5) — apply in this order:
+--   1. 20261218090000_order_stock_idempotency.sql
+--   2. 20261218091000_least_privilege_grants.sql
+--   3. 20261218092000_profile_role_guard.sql
+--   4. 20261218093000_realtime_catalog_publication.sql  (this file)
+--   5. 20261218094000_default_privileges.sql
 -- =============================================================================
 
 begin;

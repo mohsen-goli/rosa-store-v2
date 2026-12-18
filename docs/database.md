@@ -360,8 +360,8 @@ All five are **not applied**. They are additive and reversible.
 ### 5.1 Offline verification
 
 ```bash
-npm run verify            # 119 assertions, no network, no production access
-npm run verify:pricing    # 55 pure checks: money maths + idempotency keys
+npm run verify            # 161 assertions, no network, no production access
+npm run verify:unit       # 97 pure checks: money maths, attempt persistence, RPC rollout
 npm run verify:migrations # 64 checks against a throw-away PostgreSQL 17.12
 ```
 
@@ -376,7 +376,7 @@ directory, builds a fixture that mirrors the live table/column/ACL shape
 * new tables and functions not inheriting excessive grants
 * client-vs-server parity on 10 price cases plus the free-shipping boundary
 
-Last run on this branch: **55/55 + 64/64 = 119/119 passing.** The harness caught
+Last run on this branch: **97/97 + 64/64 = 161/161 passing.** The harness caught
 two real defects before review: `orders.idempotency_key` declared `text` against
 a `uuid` parameter, and the assumption that a default ACL can remove PostgreSQL's
 built-in `PUBLIC` EXECUTE on functions (it cannot — see §2.5).
@@ -389,8 +389,9 @@ built-in `PUBLIC` EXECUTE on functions (it cannot — see §2.5).
    order, in one window. Each file is a single transaction ending with a
    self-check `DO` block that aborts it if an invariant fails.
 4. Deploy the storefront build from this branch. Order is not critical: old
-   clients hit the 3-arg wrapper, the new client falls back to 3-arg if the
-   overload is missing.
+   clients hit the 3-arg wrapper, and the new client **fails closed** if the
+   4-arg overload is still missing (see §7.1) instead of silently dropping
+   duplicate protection.
 
 ### 5.3 What must be re-checked in ROSA Admin
 
@@ -403,6 +404,36 @@ the raw error text:
 
 Both are deliberate. "Cancel after shipping" needs a returns/refund flow, not a
 status toggle.
+
+### 5.4 Live-schema compatibility re-check (2026-12-18, read-only)
+
+Every object the five migrations name was re-read from the production project
+(`rilwptahhvipusiwfjks`) before this hand-off. Nothing was written.
+
+| Checked | Live value | Used by |
+| --- | --- | --- |
+| `orders` columns | `id, user_id, code, market, currency, subtotal, shipping, total, customer, status, created_at, updated_at` — **no** `idempotency_key`, **no** `stock_released_at` | `20261218090000` adds both (nullable, additive) |
+| `orders_status_check` | `pending, processing, shipped, delivered, cancelled` | cancellation rules |
+| `public.orders` row count | 9 | the one-time backfill of `stock_released_at` |
+| `order_items` columns | `order_id, product_id, variant_id, quantity, unit_price, line_total, product_snapshot` | snapshot insert inside the RPC |
+| `product_variants` columns | `price_irr, price_usd_cents, discount_percent, stock, is_active, sort_order` | price + stock deduction |
+| `profiles` columns | `full_name, phone, country, default_market, role, updated_at` | column grant + role trigger |
+| `market_settings` | `shipping_fee`, `free_shipping_threshold` (both 0/NULL today) | totals parity |
+| `create_order_secure` | `(p_market text, p_customer jsonb, p_items jsonb) returns text`, `security definer` | replaced by 4-arg + 3-arg wrapper, same signature and return type |
+| `admin_update_order_status` | `(p_order_id uuid, p_status text) returns void`, `security definer` | redefined with the same signature |
+| `private.is_admin()` | exists | `20261218091000` revokes/grant execute on it |
+| All 15 `public` tables | `article_translations, articles, brands, market_settings, newsletter_subscribers, order_items, orders, product_images, product_reviews, product_translations, product_variants, products, profiles, site_feedback, wishlists` | the grant list in `20261218091000` names exactly these |
+| `supabase_realtime` | exists, currently publishes `public.orders` + `public.order_items` | `20261218093000` adds `products`, `product_variants` |
+| ROSA Admin catalog writes | policies `rosa_admin_manage_products` / `_variants` / `_images` / `_translations` (`ALL` to `authenticated`) | `20261218091000` keeps `INSERT, UPDATE, DELETE` on those four tables |
+
+Two consequences worth stating plainly:
+
+* `20261218091000` must run **after** `20261218090000`, because it revokes and
+  grants on `create_order_secure(text, jsonb, jsonb, uuid)`, which the first
+  migration creates. Applied out of order it aborts — by design, not silently.
+* The ROSA Admin dashboard keeps writing the catalog with the signed-in
+  admin's JWT: the `rosa_admin_manage_*` policies are unchanged and the grants
+  they need are preserved. Nothing in the admin app needs a code change.
 
 ---
 
@@ -473,8 +504,8 @@ places — that is the only durable fix.
 
 | Area | Where |
 | --- | --- |
-| Rounding edge cases (5 @ 90%, 7 @ 50%, 0.01%, 100%, NaN/negative guards) | `npm run verify:pricing` |
-| IRR→USD fallback, minor-unit round trips | `npm run verify:pricing` |
+| Rounding edge cases (5 @ 90%, 7 @ 50%, 0.01%, 100%, NaN/negative guards) | `npm run verify:unit` |
+| IRR→USD fallback, minor-unit round trips | `npm run verify:unit` |
 | Client helper vs the value the RPC actually stored, 10 cases incl. NULL fallback and quantity multiplication | `npm run verify:migrations` |
 | Free-shipping boundary (exactly at threshold, one rial below) | both |
 
@@ -489,24 +520,54 @@ was reachable only from the unused `ProductCard` component; `ProductCard`,
 now holds only catalog snapshot, wishlist, auth, order history and toasts. The
 header badge and every add-to-cart button already read the v2 cart.
 
-**One key per checkout attempt.** `src/lib/checkout-key.ts`:
+**One key per checkout attempt.** `src/lib/checkout-key.ts` derives the
+signature and mints keys; `src/lib/checkout-attempt.ts` owns the lifecycle and
+persists it.
 
 ```
 signature = "<market>@<sorted variantId:qty pairs>"
            │
            ├── unchanged  → reuse the stored key  (retry: one order)
            └── changed    → generate a new UUID   (new purchase)
+
+localStorage  rosa:v2:checkout-attempt
+              { version: 1, attempts: { "<userId>::<signature>": { key, userId, createdAt } } }
 ```
 
-* Quantity change, item added/removed, market change → new key.
+* Quantity change, item added/removed, market change → new slot, new key.
 * Re-ordering the same items → **same** key (normalised by sorting).
 * Correcting the delivery address → same key, so a retry after a validation
   failure still resolves to the same attempt.
-* The key is cleared after a successful order, so buying the same cart twice is
-  two orders.
+* The key lives in `localStorage`, not in a React ref, so it survives a reload,
+  a second tab and a browser closed mid-request. Two tabs racing for the same
+  slot end up on one key: the first write wins and the second tab re-reads and
+  adopts it.
+* A **confirmed** order clears the slot, so buying the same cart twice is two
+  orders. A **failed or ambiguous** response keeps it, so the retry reuses the
+  key instead of ordering twice.
+* Slots are per signed-in account; they expire after 24 h and at most five are
+  kept. Corrupt payloads, quota errors and a blocked `localStorage` never break
+  checkout — they degrade to in-memory (single-tab) persistence.
 * The server enforces it independently: a partial unique index on
   `(user_id, idempotency_key)` plus a replay lookup, so a lost response or a
   double click cannot create a second order even if the client misbehaves.
+
+### 7.1 Rollout: what happens before `20261218090000` is applied
+
+`src/lib/order-rpc.ts` (`planOrderRpcFailure`) is the single decision point, and
+it is fail-closed:
+
+| Situation | Behaviour |
+| --- | --- |
+| 4-arg overload present | Normal call with `p_idempotency_key`. |
+| `PGRST202` / "could not find the function" on the first call | Wait 750 ms and retry once — this is usually a stale PostgREST schema cache, not a missing migration. |
+| Still missing on the retry | Throw `order_rpc_outdated`; the checkout page shows "order service is being updated". No order is placed. |
+| `VITE_ALLOW_LEGACY_ORDER_RPC=true` and still missing | Call the 3-arg overload once and log loudly that duplicate protection is off. Only for a supervised rollout. |
+| Caller has no key at all | Use the 3-arg overload once (legacy callers). |
+
+There is no silent degradation: a build either has idempotency or it tells the
+customer to retry, and the fallback is visible in the console and in
+`verify:unit`.
 
 ---
 
@@ -544,14 +605,14 @@ signature = "<market>@<sorted variantId:qty pairs>"
 
 | # | Step | Gate |
 | --- | --- | --- |
-| 1 | `npm run verify` locally | 119/119 |
+| 1 | `npm run verify` locally | 161/161 |
 | 2 | Apply `20261218090000` | self-check passes; `orders.stock_released_at` non-null on exactly the 9 historical orders |
 | 3 | Apply `20261218091000` | self-check passes (aborts otherwise) |
 | 4 | Apply `20261218092000` | trigger present, enabled |
 | 5 | Apply `20261218093000` | `pg_publication_tables` shows 4 tables |
 | 6 | Apply `20261218094000` | self-check passes |
 | 7 | Run §9 verification queries | all as documented |
-| 8 | Deploy the storefront build | `createOrder` sends `p_idempotency_key` |
+| 8 | Deploy the storefront build | `createOrder` sends `p_idempotency_key`; without the overload it fails with `order_rpc_outdated` rather than ordering twice |
 | 9 | Place one real test order, then cancel it in the admin | stock −q then +q, exactly once |
 | 10 | Watch PostgREST logs for `permission denied` | none from storefront or admin |
 
