@@ -399,6 +399,9 @@ try {
 
   // updated_at maintenance
   const beforeUpdated = await one(`select updated_at from public.profiles where id='${CUSTOMER_ID}'`);
+  // now() is the transaction timestamp; without a gap the two reads can land in
+  // the same millisecond and the comparison flakes.
+  await q(`select pg_sleep(0.02)`);
   await q(`update public.profiles set full_name='Renamed' where id='${CUSTOMER_ID}'`);
   const afterUpdated = await one(`select updated_at from public.profiles where id='${CUSTOMER_ID}'`);
   check('profiles.updated_at is maintained by the trigger', afterUpdated.updated_at > beforeUpdated.updated_at);
