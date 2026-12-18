@@ -137,6 +137,16 @@ begin
     raise exception 'Authentication required' using errcode = '42501';
   end if;
 
+  -- Serialize requests for the same user/key before checking for an existing
+  -- order. Without this lock, two concurrent retries can both miss the initial
+  -- lookup; the second may then fail the stock check after the first deducts
+  -- the final unit, instead of returning the already-created order.
+  if p_idempotency_key is not null then
+    perform pg_advisory_xact_lock(
+      hashtextextended(v_user_id::text || ':' || p_idempotency_key::text, 0)
+    );
+  end if;
+
   -- Idempotent replay: return the original order without touching stock or
   -- creating a second row.
   if p_idempotency_key is not null then
