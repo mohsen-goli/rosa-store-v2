@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Pure (no database) verification of the money maths and the checkout
- * idempotency-key lifecycle.
+ * Pure (no database) verification of the money maths, the checkout-attempt
+ * lifecycle and the idempotency rollout policy.
  *
  * Imports the real modules the storefront ships — not copies — so a regression
- * in src/lib/pricing.ts or src/lib/checkout-key.ts fails here.
+ * in src/lib/pricing.ts, src/lib/checkout-key.ts, src/lib/checkout-attempt.ts or
+ * src/lib/order-rpc.ts fails here.
  *
  * The database side of the same contract (client helper vs the value
  * create_order_secure actually stores) is covered by `npm run verify:migrations`.
  *
- * Usage: npm run verify:pricing
+ * Usage: npm run verify:unit
  */
 
 import {
@@ -23,11 +24,18 @@ import {
   marketTotals,
   toMinorUnits,
 } from '../src/lib/pricing.ts';
+import { cartSignature, createIdempotencyKey } from '../src/lib/checkout-key.ts';
 import {
-  cartSignature,
-  createIdempotencyKey,
-  resolveCheckoutKey,
-} from '../src/lib/checkout-key.ts';
+  CHECKOUT_ATTEMPT_STORAGE_KEY,
+  CHECKOUT_ATTEMPT_TTL_MS,
+  browserStore,
+  clearCheckoutAttempt,
+  countCheckoutAttempts,
+  createMemoryStore,
+  readCheckoutAttempt,
+  resolveCheckoutAttempt,
+} from '../src/lib/checkout-attempt.ts';
+import { isMissingRpcOverload, planOrderRpcFailure } from '../src/lib/order-rpc.ts';
 
 const results = [];
 function check(name, actual, expected, detail = '') {
@@ -151,28 +159,275 @@ checkTrue('signature changes with market', cartSignature(cartA, 'iran') !== cart
 checkTrue('signature changes when an item is removed', cartSignature(cartA, 'iran') !== cartSignature([{ variantId: 'v1', qty: 1 }], 'iran'));
 checkTrue('signature changes when an item is added', cartSignature(cartA, 'iran') !== cartSignature([...cartA, { variantId: 'v3', qty: 1 }], 'iran'));
 
-let generated = 0;
-const generator = () => {
-  generated += 1;
-  return `key-${generated}`;
+// ---------------------------------------------------------------------------
+// Checkout attempt persistence — reload, second tab, changed cart/market,
+// failed response, successful completion.
+// ---------------------------------------------------------------------------
+
+const userA = 'user-a';
+const sigA = cartSignature(cartA, 'iran');
+
+/** What the browser keeps across a reload: the raw storage payload. */
+function snapshot(store) {
+  const raw = store.getItem(CHECKOUT_ATTEMPT_STORAGE_KEY);
+  return raw ? { [CHECKOUT_ATTEMPT_STORAGE_KEY]: raw } : {};
+}
+
+/** A fresh page load: new module state, same storage contents. */
+function reload(store) {
+  return createMemoryStore(snapshot(store));
+}
+
+function keyFactory(prefix = 'key') {
+  const factory = () => {
+    factory.count += 1;
+    return `${prefix}-${factory.count}`;
+  };
+  factory.count = 0;
+  return factory;
+}
+
+// Reload ---------------------------------------------------------------------
+{
+  const generate = keyFactory();
+  const store = createMemoryStore();
+
+  const first = resolveCheckoutAttempt(store, sigA, userA, { generate });
+  check('first attempt mints a key', first.key, 'key-1');
+  check('first attempt is not a reuse', first.reused, false);
+  check('first attempt is persisted', readCheckoutAttempt(store, sigA, userA), 'key-1');
+
+  const retry = resolveCheckoutAttempt(store, sigA, userA, { generate });
+  check('a retry reuses the key', retry.key, 'key-1');
+  check('a retry mints nothing new', generate.count, 1);
+
+  const afterReload = resolveCheckoutAttempt(reload(store), sigA, userA, { generate });
+  check('a reload reuses the persisted key', afterReload.key, 'key-1');
+  check('a reload mints nothing new', generate.count, 1);
+  check('the key survives a reload', readCheckoutAttempt(reload(store), sigA, userA), 'key-1');
+}
+
+// Second tab -----------------------------------------------------------------
+{
+  const generate = keyFactory('tab');
+  const backing = new Map(); // one origin storage, two tabs
+  const tabA = createMemoryStore(backing);
+  const tabB = createMemoryStore(backing);
+
+  const a = resolveCheckoutAttempt(tabA, sigA, userA, { generate });
+  const b = resolveCheckoutAttempt(tabB, sigA, userA, { generate });
+  check('a second tab reuses the key', b.key, a.key);
+  check('a second tab mints nothing new', generate.count, 1);
+}
+
+// Two tabs racing for the same slot ------------------------------------------
+{
+  const inner = createMemoryStore();
+  let firstWrite = true;
+  const racing = {
+    getItem: (k) => inner.getItem(k),
+    setItem: (k, value) => {
+      if (!firstWrite) {
+        inner.setItem(k, value);
+        return;
+      }
+      // The competing tab writes between our read and our write.
+      firstWrite = false;
+      const payload = JSON.parse(value);
+      const [slot] = Object.keys(payload.attempts);
+      payload.attempts[slot] = { ...payload.attempts[slot], key: 'competitor-key' };
+      inner.setItem(k, JSON.stringify(payload));
+    },
+    removeItem: (k) => inner.removeItem(k),
+  };
+
+  const raced = resolveCheckoutAttempt(racing, sigA, userA, { generate: () => 'our-key' });
+  check('a racing tab wins and both adopt its key', raced.key, 'competitor-key');
+  check('adopting the winning key counts as a reuse', raced.reused, true);
+}
+
+// Changed cart / changed market ----------------------------------------------
+{
+  const generate = keyFactory();
+  const store = createMemoryStore();
+  const base = resolveCheckoutAttempt(store, sigA, userA, { generate });
+
+  const reordered = resolveCheckoutAttempt(
+    store,
+    cartSignature(cartAReordered, 'iran'),
+    userA,
+    { generate },
+  );
+  check('reordered items stay in the same attempt', reordered.key, base.key);
+
+  const editedCart = [{ variantId: 'v1', qty: 2 }, { variantId: 'v2', qty: 2 }];
+  const changedCart = resolveCheckoutAttempt(store, cartSignature(editedCart, 'iran'), userA, {
+    generate,
+  });
+  checkTrue('a changed cart mints a new key', changedCart.key !== base.key, changedCart.key);
+
+  const changedMarket = resolveCheckoutAttempt(
+    store,
+    cartSignature(cartA, 'international'),
+    userA,
+    { generate },
+  );
+  checkTrue(
+    'a changed market mints a new key',
+    changedMarket.key !== base.key && changedMarket.key !== changedCart.key,
+    changedMarket.key,
+  );
+
+  const backToEdited = resolveCheckoutAttempt(store, cartSignature(editedCart, 'iran'), userA, {
+    generate,
+  });
+  check('switching back reuses that cart’s own key', backToEdited.key, changedCart.key);
+}
+
+// Failed / ambiguous response ------------------------------------------------
+{
+  const generate = keyFactory();
+  const store = createMemoryStore();
+  const attempt = resolveCheckoutAttempt(store, sigA, userA, { generate });
+
+  // The POST reached the database but the response never arrived: nothing cleared.
+  const afterFailure = resolveCheckoutAttempt(reload(store), sigA, userA, { generate });
+  check('a failed response keeps the key for the retry', afterFailure.key, attempt.key);
+  check('a failed response mints nothing new', generate.count, 1);
+  check('a failed response keeps the attempt on disk', readCheckoutAttempt(store, sigA, userA), attempt.key);
+}
+
+// Confirmed success ----------------------------------------------------------
+{
+  const generate = keyFactory();
+  const store = createMemoryStore();
+  const attempt = resolveCheckoutAttempt(store, sigA, userA, { generate });
+
+  check('a confirmed order clears the attempt', clearCheckoutAttempt(store, sigA, userA, { key: attempt.key }), true);
+  check('the cleared attempt is gone after a reload', readCheckoutAttempt(reload(store), sigA, userA), null);
+
+  const nextPurchase = resolveCheckoutAttempt(reload(store), sigA, userA, { generate });
+  checkTrue('the same cart ordered again uses a new key', nextPurchase.key !== attempt.key, nextPurchase.key);
+  check('the new purchase is not a reuse', nextPurchase.reused, false);
+}
+
+// A slow tab must not clear a newer attempt ----------------------------------
+{
+  const store = createMemoryStore();
+  resolveCheckoutAttempt(store, sigA, userA, { generate: () => 'key-2' });
+  check('a stale tab cannot clear a newer attempt', clearCheckoutAttempt(store, sigA, userA, { key: 'key-1' }), false);
+  check('the newer attempt survives the stale clear', readCheckoutAttempt(store, sigA, userA), 'key-2');
+}
+
+// Accounts are isolated ------------------------------------------------------
+{
+  const generate = keyFactory();
+  const store = createMemoryStore();
+  const forA = resolveCheckoutAttempt(store, sigA, 'user-a', { generate });
+  const forB = resolveCheckoutAttempt(store, sigA, 'user-b', { generate });
+  checkTrue('a different account never inherits the key', forB.key !== forA.key, forB.key);
+  check('signing back in reuses the original key', resolveCheckoutAttempt(store, sigA, 'user-a', { generate }).key, forA.key);
+}
+
+// Expiry, corruption, hostile storage, caps ----------------------------------
+{
+  const t0 = 1_700_000_000_000;
+  const store = createMemoryStore();
+  const first = resolveCheckoutAttempt(store, sigA, userA, { now: t0, generate: () => 'key-old' });
+  const insideTtl = resolveCheckoutAttempt(store, sigA, userA, {
+    now: t0 + CHECKOUT_ATTEMPT_TTL_MS - 1,
+    generate: () => 'key-new',
+  });
+  check('an attempt inside the TTL is still reused', insideTtl.key, first.key);
+
+  const expired = resolveCheckoutAttempt(store, sigA, userA, {
+    now: t0 + CHECKOUT_ATTEMPT_TTL_MS + 1,
+    generate: () => 'key-new',
+  });
+  check('an abandoned attempt expires instead of resurrecting', expired.key, 'key-new');
+}
+
+{
+  const corrupt = createMemoryStore({ [CHECKOUT_ATTEMPT_STORAGE_KEY]: '{"version":1,"attempts":' });
+  const recovered = resolveCheckoutAttempt(corrupt, sigA, userA, { generate: () => 'fresh' });
+  check('a corrupt payload does not break checkout', recovered.key, 'fresh');
+  check('the corrupt payload is replaced with a valid one', JSON.parse(corrupt.getItem(CHECKOUT_ATTEMPT_STORAGE_KEY)).version, 1);
+
+  const foreign = createMemoryStore({
+    [CHECKOUT_ATTEMPT_STORAGE_KEY]: JSON.stringify({ version: 99, attempts: {} }),
+  });
+  check('an unknown storage version is ignored', readCheckoutAttempt(foreign, sigA, userA), null);
+}
+
+{
+  const hostile = {
+    getItem: () => {
+      throw new Error('storage blocked');
+    },
+    setItem: () => {
+      throw new Error('quota exceeded');
+    },
+    removeItem: () => {
+      throw new Error('storage blocked');
+    },
+  };
+  const attempt = resolveCheckoutAttempt(hostile, sigA, userA, { generate: () => 'key-x' });
+  check('blocked storage still yields a key', attempt.key, 'key-x');
+  check('blocked storage degrades to no persistence', readCheckoutAttempt(hostile, sigA, userA), null);
+}
+
+{
+  const store = createMemoryStore();
+  const t0 = 1_700_000_000_000;
+  for (let i = 0; i < 8; i += 1) {
+    resolveCheckoutAttempt(store, `iran@v${i}:1`, userA, {
+      now: t0 + i * 1000,
+      generate: () => `k${i}`,
+    });
+  }
+  checkTrue('stored attempts are capped', countCheckoutAttempts(store, t0 + 8000) <= 5, String(countCheckoutAttempts(store, t0 + 8000)));
+}
+
+{
+  const store = browserStore(); // node has no localStorage: in-memory fallback
+  store.setItem('probe', 'ok');
+  check('browserStore works without localStorage', store.getItem('probe'), 'ok');
+  store.removeItem('probe');
+}
+
+// ---------------------------------------------------------------------------
+// order-rpc rollout policy — never silently drop idempotency
+// ---------------------------------------------------------------------------
+
+const PGRST202 = {
+  code: 'PGRST202',
+  message:
+    'Could not find the function public.create_order_secure(p_market, p_customer, p_items, p_idempotency_key) in the schema cache',
 };
+const stockError = { code: 'P0001', message: 'insufficient stock for variant' };
 
-const first = resolveCheckoutKey(null, cartSignature(cartA, 'iran'), generator);
-check('first attempt generates a key', first.key, 'key-1');
+const plan = (overrides) =>
+  planOrderRpcFailure({
+    error: null,
+    hasIdempotencyKey: true,
+    retries: 0,
+    allowLegacyFallback: false,
+    ...overrides,
+  });
 
-const retry = resolveCheckoutKey(first.state, cartSignature(cartA, 'iran'), generator);
-check('a retry of the same cart reuses the key', retry.key, 'key-1');
-check('no extra key generated for a retry', generated, 1);
-
-const retryAgain = resolveCheckoutKey(retry.state, cartSignature(cartAReordered, 'iran'), generator);
-check('a retry with reordered items still reuses the key', retryAgain.key, 'key-1');
-
-const afterEdit = resolveCheckoutKey(retryAgain.state, cartSignature([{ variantId: 'v1', qty: 2 }, { variantId: 'v2', qty: 2 }], 'iran'), generator);
-check('editing the cart creates a new key', afterEdit.key, 'key-2');
-check('editing the cart generated exactly one new key', generated, 2);
-
-const afterSuccess = resolveCheckoutKey(null, cartSignature(cartA, 'iran'), generator);
-check('a completed checkout does not reuse the key', afterSuccess.key, 'key-3');
+check('a successful call needs no fallback', plan({}).action, 'accept');
+check('a business error is not retried', plan({ error: stockError }).action, 'fail');
+check('a business error keeps its own reason', plan({ error: stockError }).reason, 'error');
+check('the first missing overload waits for the schema cache', plan({ error: PGRST202 }).action, 'retry');
+check('a still-missing overload fails closed', plan({ error: PGRST202, retries: 1 }).action, 'fail');
+check('failing closed reports a deploy problem', plan({ error: PGRST202, retries: 1 }).reason, 'rpc_outdated');
+check('the legacy overload is used only when enabled', plan({ error: PGRST202, retries: 1, allowLegacyFallback: true }).action, 'legacy');
+check('the legacy override is reported as an opt-in', plan({ error: PGRST202, retries: 1, allowLegacyFallback: true }).reason, 'opt_in');
+check('the legacy path is bounded to one attempt', plan({ error: PGRST202, retries: 2, allowLegacyFallback: true }).action, 'fail');
+check('no key + missing overload uses the legacy path', plan({ error: PGRST202, retries: 1, hasIdempotencyKey: false }).reason, 'no_key');
+checkTrue('PGRST202 is recognised as a missing overload', isMissingRpcOverload(PGRST202));
+checkTrue('the message is recognised without a code', isMissingRpcOverload({ message: 'Could not find the function public.create_order_secure' }));
+checkTrue('a stock error is not mistaken for a deploy problem', !isMissingRpcOverload(stockError));
 
 const key = createIdempotencyKey();
 checkTrue('generated key is an RFC 4122 v4 UUID', /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(key), key);
