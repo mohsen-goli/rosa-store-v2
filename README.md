@@ -18,6 +18,27 @@ If `.env.local` is missing, the storefront runs on a local demo catalog
 (`src/data.ts`) with `localStorage` persistence — every button still works,
 but nothing is written to a database.
 
+### Checks
+
+```bash
+npm run build          # tsc -b + sitemap + vite build
+npm run lint           # eslint
+npm run verify         # 119 offline assertions (see below)
+```
+
+`npm run verify` is the safety net for the money path and the pending
+migrations. It needs no network and never touches Supabase:
+
+* `npm run verify:pricing` — 55 pure checks on the shared money helpers and the
+  checkout idempotency key (`src/lib/pricing.ts`, `src/lib/checkout-key.ts`).
+* `npm run verify:migrations` — boots a throw-away PostgreSQL 17.12, applies
+  every `supabase/migrations/20261218*` file and asserts 64 behaviours: stock
+  deduction, retry de-duplication under a real race, exactly-once restock,
+  cancellation rules, the anon/authenticated/admin/service_role privilege
+  matrix, and client-vs-server price parity.
+
+Read [`docs/database.md`](./docs/database.md) before touching the database.
+
 ---
 
 ## Connecting to Supabase (goes dynamic)
