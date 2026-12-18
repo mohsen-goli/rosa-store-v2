@@ -10,7 +10,7 @@ import {
 import { products as fallbackProducts, type Product } from './data'
 import { supabase, hasSupabase } from './lib/supabase'
 import {
-  fetchProducts, subscribeProducts,
+  fetchProducts,
   authSignIn, authSignUp, authSignOut,
   createOrder, fetchMyOrders,
   fetchWishlist, addWish, removeWish,
@@ -99,9 +99,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     load()
-    // Realtime: any change in `products` table triggers a refetch
-    const unsub = subscribeProducts(load)
-    return () => { cancelled = true; unsub() }
+    // Realtime for the catalog lives in CatalogContext (src/lib/catalog-db.ts).
+    // The legacy provider keeps a one-shot read only, so the storefront does not
+    // run two competing refetch loops once `products` is published.
+    return () => { cancelled = true }
   }, [])
 
   // --------- cart (always local-persisted) ---------
