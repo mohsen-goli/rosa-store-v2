@@ -26,6 +26,12 @@ import EmbeddedPostgres from 'embedded-postgres';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
+import {
+  discountedUnitPrice,
+  irrToUsdAmount,
+  marketTotals,
+  toMinorUnits,
+} from '../src/lib/pricing.ts';
 
 const repoRoot = new URL('..', import.meta.url).pathname;
 
@@ -34,6 +40,7 @@ const MIGRATIONS = [
   'supabase/migrations/20261218091000_least_privilege_grants.sql',
   'supabase/migrations/20261218092000_profile_role_guard.sql',
   'supabase/migrations/20261218093000_realtime_catalog_publication.sql',
+  'supabase/migrations/20261218094000_default_privileges.sql',
 ];
 
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -131,10 +138,19 @@ create function private.is_admin() returns boolean language sql stable
 
 -- Reproduce the production state: the default ACL handed everything to
 -- anon / authenticated on every public object.
-grant all on all tables in schema public to anon, authenticated;
-grant all on all functions in schema public to anon, authenticated;
+grant all on all tables in schema public to anon, authenticated, service_role;
+grant all on all functions in schema public to anon, authenticated, service_role;
 grant all on all functions in schema private to anon, authenticated;
 grant usage on schema public, private, auth to anon, authenticated, service_role;
+
+-- Reproduce the production default ACLs: every future object in schema public
+-- would be created with full privileges for anon/authenticated/service_role.
+alter default privileges for role postgres in schema public
+  grant all on tables to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public
+  grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public
+  grant all on functions to anon, authenticated, service_role;
 
 insert into public.brands (id, name) values ('55555555-5555-4555-8555-555555555555', 'ROSA');
 insert into public.products (id, brand_id, slug, category, is_active) values
@@ -392,6 +408,205 @@ try {
   const published = pub.rows.map((r) => r.tablename);
   check('catalog tables are published for realtime',
     published.includes('products') && published.includes('product_variants'), published.join(',') || '(none)');
+
+  // --- financial parity: server totals vs the shared client helpers --------
+  await q(`select set_config('test.uid', '${CUSTOMER_ID}', false)`);
+  await q(`select set_config('request.jwt.claims', '', false)`);
+
+  const moneyCases = [
+    { label: 'IRR list price, no discount', irr: 1000000, usdCents: null, discount: 0, qty: 1, market: 'iran', currency: 'IRR' },
+    { label: 'IRR 999,999 at 10%', irr: 999999, usdCents: null, discount: 10, qty: 1, market: 'iran', currency: 'IRR' },
+    { label: 'IRR 1,000,001 at 33.33%', irr: 1000001, usdCents: null, discount: 33.33, qty: 3, market: 'iran', currency: 'IRR' },
+    { label: 'IRR 5 at 90% (half-up trap)', irr: 5, usdCents: null, discount: 90, qty: 1, market: 'iran', currency: 'IRR' },
+    { label: 'IRR 7 at 50% (x.5)', irr: 7, usdCents: null, discount: 50, qty: 2, market: 'iran', currency: 'IRR' },
+    { label: 'IRR 100 at 100% (free)', irr: 100, usdCents: null, discount: 100, qty: 5, market: 'iran', currency: 'IRR' },
+    { label: 'USD 40.00 at 15%', irr: 1000000, usdCents: 4000, discount: 15, qty: 1, market: 'international', currency: 'USD' },
+    { label: 'USD 19.99 at 12.5%', irr: 499975, usdCents: 1999, discount: 12.5, qty: 2, market: 'international', currency: 'USD' },
+    { label: 'USD NULL fallback 2,500,000 IRR at 10%', irr: 2500000, usdCents: null, discount: 10, qty: 1, market: 'international', currency: 'USD' },
+    { label: 'USD NULL fallback 1,234,567 IRR', irr: 1234567, usdCents: null, discount: 0, qty: 1, market: 'international', currency: 'USD' },
+  ];
+
+  const moneyFailures = [];
+
+  for (const testCase of moneyCases) {
+    const variant = await one(`insert into public.product_variants
+        (product_id, sku, price_irr, price_usd_cents, discount_percent, stock)
+        values ('p-test-1', 'P-' || gen_random_uuid(), ${testCase.irr},
+                ${testCase.usdCents === null ? 'null' : testCase.usdCents},
+                ${testCase.discount}, 100)
+        returning id`);
+
+    await q(`select public.create_order_secure('${testCase.market}',
+      '{"name":"Ali","phone":"09123456789","city":"Tehran","address":"Valiasr street 12"}'::jsonb,
+      '[{"variantId":"${variant.id}","qty":${testCase.qty}}]'::jsonb, gen_random_uuid())`);
+
+    const line = await one(`select unit_price, line_total from public.order_items where variant_id = '${variant.id}'`);
+
+    const amount = testCase.currency === 'USD'
+      ? (testCase.usdCents === null ? irrToUsdAmount(testCase.irr) : testCase.usdCents / 100)
+      : testCase.irr;
+    const clientUnitMinor = toMinorUnits(
+      discountedUnitPrice(amount, testCase.discount, testCase.currency),
+      testCase.currency,
+    );
+
+    const serverUnit = Number(line.unit_price);
+    const serverLine = Number(line.line_total);
+
+    if (clientUnitMinor !== serverUnit || clientUnitMinor * testCase.qty !== serverLine) {
+      moneyFailures.push(
+        `${testCase.label}: client ${clientUnitMinor}/${clientUnitMinor * testCase.qty} vs server ${serverUnit}/${serverLine}`,
+      );
+    }
+  }
+
+  check(
+    `client and server agree on all ${moneyCases.length} price cases`,
+    moneyFailures.length === 0,
+    moneyFailures.join(' | '),
+  );
+
+  // free-shipping boundary must match too
+  await q(`update public.market_settings set shipping_fee = 50000, free_shipping_threshold = 1000000 where market = 'iran'`);
+
+  async function shippingFor(irr) {
+    const variant = await one(`insert into public.product_variants
+        (product_id, sku, price_irr, discount_percent, stock)
+        values ('p-test-1', 'P-' || gen_random_uuid(), ${irr}, 0, 100) returning id`);
+    await q(`select public.create_order_secure('iran',
+      '{"name":"Ali","phone":"09123456789","city":"Tehran","address":"Valiasr street 12"}'::jsonb,
+      '[{"variantId":"${variant.id}","qty":1}]'::jsonb, gen_random_uuid())`);
+    const order = await one(`select o.shipping, o.subtotal, o.total from public.orders o
+      join public.order_items oi on oi.order_id = o.id where oi.variant_id = '${variant.id}'`);
+    const client = marketTotals([{ unitPrice: irr, quantity: 1 }], 'IRR', 50000, 1000000);
+    return { server: Number(order.shipping), client: client.shipping, subtotal: Number(order.subtotal) };
+  }
+
+  const atThreshold = await shippingFor(1000000);
+  const belowThreshold = await shippingFor(999999);
+  check('free shipping applies exactly at the threshold',
+    atThreshold.server === 0 && atThreshold.client === 0, `server=${atThreshold.server} client=${atThreshold.client}`);
+  check('shipping is charged one rial below the threshold',
+    belowThreshold.server === 50000 && belowThreshold.client === 50000,
+    `server=${belowThreshold.server} client=${belowThreshold.client}`);
+  await q(`update public.market_settings set free_shipping_threshold = null where market = 'iran'`);
+
+  // --- cancellation lifecycle: concurrency, delivered, repeat -------------
+  await q(`select set_config('test.uid', '${ADMIN_ID}', false)`);
+
+  const pendingVariant = await one(`insert into public.product_variants
+      (product_id, sku, price_irr, discount_percent, stock)
+      values ('p-test-1', 'P-' || gen_random_uuid(), 100000, 0, 10) returning id`);
+  await q(`select set_config('test.uid', '${CUSTOMER_ID}', false)`);
+  const concurrentOrder = await one(`select public.create_order_secure('iran',
+    '{"name":"Ali","phone":"09123456789","city":"Tehran","address":"Valiasr street 12"}'::jsonb,
+    '[{"variantId":"${pendingVariant.id}","qty":2}]'::jsonb, gen_random_uuid()) as code`);
+  const concurrentOrderId = (await one(`select id from public.orders where code = '${concurrentOrder.code}'`)).id;
+  const stockAfterOrder = (await one(`select stock from public.product_variants where id='${pendingVariant.id}'`)).stock;
+
+  await q(`select set_config('test.uid', '${ADMIN_ID}', false)`);
+  const cancelClients = [];
+  for (let i = 0; i < 2; i += 1) {
+    const c = pg.getPgClient('rosa');
+    await c.connect();
+    await c.query(`select set_config('test.uid', '${ADMIN_ID}', false)`);
+    cancelClients.push(c);
+  }
+
+  const cancelResults = await Promise.all(cancelClients.map((c) =>
+    c.query(`select public.admin_update_order_status('${concurrentOrderId}', 'cancelled') as r`)
+      .then(() => ({ ok: true }))
+      .catch((e) => ({ err: e.message })),
+  ));
+  for (const c of cancelClients) await c.end();
+
+  const stockAfterCancel = (await one(`select stock from public.product_variants where id='${pendingVariant.id}'`)).stock;
+  check('two concurrent cancellations restore stock exactly once',
+    stockAfterOrder === 8 && stockAfterCancel === 10,
+    `order ${stockAfterOrder} -> ${stockAfterCancel}, results ${JSON.stringify(cancelResults)}`);
+
+  // delivered orders cannot be cancelled
+  const deliveredVariant = await one(`insert into public.product_variants
+      (product_id, sku, price_irr, discount_percent, stock)
+      values ('p-test-1', 'P-' || gen_random_uuid(), 100000, 0, 10) returning id`);
+  await q(`select set_config('test.uid', '${CUSTOMER_ID}', false)`);
+  const deliveredOrder = await one(`select public.create_order_secure('iran',
+    '{"name":"Ali","phone":"09123456789","city":"Tehran","address":"Valiasr street 12"}'::jsonb,
+    '[{"variantId":"${deliveredVariant.id}","qty":1}]'::jsonb, gen_random_uuid()) as code`);
+  const deliveredId = (await one(`select id from public.orders where code = '${deliveredOrder.code}'`)).id;
+  await q(`select set_config('test.uid', '${ADMIN_ID}', false)`);
+  await q(`select public.admin_update_order_status('${deliveredId}', 'delivered')`);
+  await expectError('delivered orders cannot be cancelled',
+    `select public.admin_update_order_status('${deliveredId}', 'cancelled')`, 'can no longer be cancelled');
+  const deliveredStock = (await one(`select stock from public.product_variants where id='${deliveredVariant.id}'`)).stock;
+  check('a delivered order keeps its stock deducted', deliveredStock === 9, `stock=${deliveredStock}`);
+
+  // --- default privileges for future objects ------------------------------
+  await q(`create table public.zz_default_priv_probe (id integer);
+           create function public.zz_default_priv_fn() returns integer language sql as 'select 1';`);
+
+  const probe = await one(`select
+      has_table_privilege('anon','public.zz_default_priv_probe','SELECT') as anon_select,
+      has_table_privilege('authenticated','public.zz_default_priv_probe','INSERT') as auth_insert,
+      has_table_privilege('service_role','public.zz_default_priv_probe','SELECT') as svc_select,
+      has_function_privilege('anon','public.zz_default_priv_fn()','EXECUTE') as anon_exec,
+      has_function_privilege('authenticated','public.zz_default_priv_fn()','EXECUTE') as auth_exec,
+      has_function_privilege('service_role','public.zz_default_priv_fn()','EXECUTE') as svc_exec`);
+
+  check('a new table gets no anon privileges', probe.anon_select === false);
+  check('a new table gets no authenticated privileges', probe.auth_insert === false);
+  check('a new table still grants service_role', probe.svc_select === true);
+  check('a new function is executable by service_role', probe.svc_exec === true);
+
+  // Documented PostgreSQL limitation: PUBLIC always receives EXECUTE on a new
+  // function, and a default ACL cannot take it away. The assertions below pin
+  // the actual behaviour so the documentation cannot silently go stale; the
+  // mitigation (explicit revoke in the creating migration) is asserted next.
+  check('documented limitation: a new function inherits PUBLIC EXECUTE for anon',
+    probe.anon_exec === true, 'mitigation = explicit revoke execute from public');
+  check('documented limitation: a new function inherits PUBLIC EXECUTE for authenticated',
+    probe.auth_exec === true, 'mitigation = explicit revoke execute from public');
+
+  await q(`drop function public.zz_default_priv_fn(); drop table public.zz_default_priv_probe;`);
+
+  // The mitigation itself, exactly as documented for future migrations.
+  await q(`create function public.zz_hardened_fn() returns integer language sql as 'select 1';
+           revoke execute on function public.zz_hardened_fn() from public;
+           grant execute on function public.zz_hardened_fn() to authenticated;`);
+  const hardened = await one(`select
+      has_function_privilege('anon','public.zz_hardened_fn()','EXECUTE') as anon_exec,
+      has_function_privilege('authenticated','public.zz_hardened_fn()','EXECUTE') as auth_exec`);
+  check('the documented mitigation removes anon EXECUTE from a new function',
+    hardened.anon_exec === false && hardened.auth_exec === true,
+    `anon=${hardened.anon_exec} authenticated=${hardened.auth_exec}`);
+  await q(`drop function public.zz_hardened_fn();`);
+
+  // --- role matrix --------------------------------------------------------
+  const matrix = await one(`select
+      has_table_privilege('anon','public.wishlists','INSERT') as anon_wishlist_insert,
+      has_table_privilege('anon','public.orders','INSERT') as anon_order_insert,
+      has_table_privilege('authenticated','public.product_reviews','INSERT') as auth_review_insert,
+      has_table_privilege('authenticated','public.newsletter_subscribers','INSERT') as auth_newsletter_insert,
+      has_table_privilege('service_role','public.orders','INSERT') as svc_order_insert,
+      has_table_privilege('service_role','public.orders','SELECT') as svc_order_select,
+      has_function_privilege('anon','public.create_order_secure(text,jsonb,jsonb)','EXECUTE') as anon_rpc_exec,
+      has_function_privilege('authenticated','public.create_order_secure(text,jsonb,jsonb)','EXECUTE') as auth_rpc_exec,
+      has_function_privilege('authenticated','public.admin_update_order_status(uuid,text)','EXECUTE') as auth_admin_rpc`);
+  check('anon cannot insert into wishlists', matrix.anon_wishlist_insert === false);
+  check('anon cannot insert orders', matrix.anon_order_insert === false);
+  check('anon cannot execute the order RPC', matrix.anon_rpc_exec === false);
+  check('authenticated can insert reviews', matrix.auth_review_insert === true);
+  check('authenticated can subscribe to the newsletter', matrix.auth_newsletter_insert === true);
+  check('authenticated can execute the order RPC', matrix.auth_rpc_exec === true);
+  check('authenticated can execute the admin RPC (guarded by is_admin)', matrix.auth_admin_rpc === true);
+  check('service_role keeps direct order access', matrix.svc_order_insert === true && matrix.svc_order_select === true);
+
+  // service_role really can write an order directly (server-side automation)
+  await q(`set role service_role`);
+  await q(`insert into public.orders (user_id, code, market, currency, subtotal, shipping, total, customer, status)
+           values ('${CUSTOMER_ID}', 'ROS-SVC-${Date.now()}', 'iran', 'IRR', 0, 0, 0, '{}'::jsonb, 'pending')`);
+  await q(`reset role`);
+  check('service_role can insert an order directly', true);
 
   // idempotent re-run safety: applying migration 1 again must not re-backfill
   const markedBefore = (await one(`select count(*)::int as n from public.orders where stock_released_at is not null`)).n;
