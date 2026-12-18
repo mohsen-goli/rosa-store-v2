@@ -2,6 +2,11 @@
 // expects, so swapping the backing store (Supabase ⇄ local demo) is invisible
 // to components.
 import { supabase, hasSupabase } from './supabase'
+import {
+  LEGACY_FALLBACK_FLAG,
+  ORDER_RPC_OUTDATED,
+  planOrderRpcFailure,
+} from './order-rpc'
 import { products as fallbackProducts, type Product, type Category } from '../data'
 import type { Order } from '../store'
 
@@ -135,22 +140,33 @@ export type DbOrderInput = {
   }[]
 }
 
-type RpcError = { code?: string; message?: string }
-
 /**
- * PostgREST reports an unknown function overload as PGRST202. This happens
- * while the database still runs the 3-argument version of create_order_secure
- * (migration 20261218090000 not applied yet).
+ * Opt-in for the 3-argument overload (see src/lib/order-rpc.ts). Unset in every
+ * normal build, so a missing idempotency overload blocks checkout loudly
+ * instead of silently dropping duplicate protection.
  */
-function isMissingRpcOverload(error: RpcError | null): boolean {
-  if (!error) return false
-  return error.code === 'PGRST202' || /could not find the function/i.test(error.message ?? '')
+const ALLOW_LEGACY_ORDER_RPC =
+  String(import.meta.env.VITE_ALLOW_LEGACY_ORDER_RPC ?? '').toLowerCase() === 'true'
+
+/** One retry gives PostgREST time to reload a stale schema cache. */
+const ORDER_RPC_RETRY_DELAY_MS = 750
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**
  * Order prices, discounts, shipping, stock deduction and snapshots are
  * calculated by the database function. Values supplied by the browser are
  * intentionally ignored.
+ *
+ * Idempotency rollout (see planOrderRpcFailure):
+ *   1. call the 4-arg overload with p_idempotency_key
+ *   2. on PGRST202 wait once and retry — a stale schema cache, not a missing
+ *      migration
+ *   3. still missing => throw `order_rpc_outdated` (checkout fails closed)
+ *      unless the build opted into the legacy overload, in which case the call
+ *      is repeated without the key and the loss of deduplication is logged.
  */
 export async function createOrder(input: DbOrderInput): Promise<string> {
   if (!hasSupabase || !supabase) throw new Error('supabase_not_configured')
@@ -182,24 +198,59 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
     p_items: items,
   }
 
-  const attempt = await supabase.rpc('create_order_secure', {
-    ...basePayload,
-    p_idempotency_key: input.idempotencyKey ?? null,
-  })
+  const idempotencyKey = input.idempotencyKey ?? null
 
-  let { data, error } = attempt
+  const callPrimary = () =>
+    supabase!.rpc('create_order_secure', {
+      ...basePayload,
+      p_idempotency_key: idempotencyKey,
+    })
 
-  // Rollout safety: until migration 20261218090000 is applied the project only
-  // exposes the 3-argument overload. Retry without the key so checkout keeps
-  // working; stock deduction still happens, only retry de-duplication is lost.
-  if (error && isMissingRpcOverload(error)) {
-    console.warn(
-      '[rosa] create_order_secure has no idempotency overload yet; retrying without p_idempotency_key',
-    )
-    const retry = await supabase.rpc('create_order_secure', basePayload)
-    data = retry.data
-    error = retry.error
+  const callLegacy = () => supabase!.rpc('create_order_secure', basePayload)
+
+  let result = await callPrimary()
+  let retries = 0
+
+  for (;;) {
+    const plan = planOrderRpcFailure({
+      error: result.error,
+      hasIdempotencyKey: Boolean(idempotencyKey),
+      retries,
+      allowLegacyFallback: ALLOW_LEGACY_ORDER_RPC,
+    })
+
+    if (plan.action === 'accept') break
+
+    if (plan.action === 'retry') {
+      retries += 1
+      console.warn(
+        '[rosa] create_order_secure 4-arg overload not in the schema cache yet; retrying once',
+      )
+      await delay(ORDER_RPC_RETRY_DELAY_MS)
+      result = await callPrimary()
+      continue
+    }
+
+    if (plan.action === 'legacy') {
+      console.warn(
+        plan.reason === 'opt_in'
+          ? `[rosa] ${LEGACY_FALLBACK_FLAG}=true: create_order_secure has no idempotency ` +
+              'overload, placing the order without duplicate protection'
+          : '[rosa] no idempotency key was supplied; calling the legacy 3-arg overload',
+      )
+      result = await callLegacy()
+      retries += 1
+      continue
+    }
+
+    if (plan.reason === 'rpc_outdated') {
+      throw new Error(ORDER_RPC_OUTDATED)
+    }
+
+    break
   }
+
+  const { data, error } = result
 
   if (error) {
     throw new Error(`Secure order creation failed: ${error.message}`)
