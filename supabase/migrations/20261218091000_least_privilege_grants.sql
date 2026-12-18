@@ -8,8 +8,8 @@
 --   * Every table in schema public inherited `anon=arwdDxtm` and
 --     `authenticated=arwdDxtm` from the database default ACL, including
 --     TRUNCATE / REFERENCES / TRIGGER / MAINTAIN.
---   * `anon` therefore held UPDATE (and column UPDATE on `profiles.role`) plus
---     DELETE on the whole catalog, profiles and orders. RLS policies currently
+--   * `anon` therefore held table-level UPDATE — which covers every column,
+--     including `profiles.role` — plus DELETE on the catalog, profiles and orders. RLS policies currently
 --     block those writes, but the grants are an unnecessary second line of
 --     defence that is missing.
 --   * `anon` held SELECT on orders, order_items and profiles, which no policy
