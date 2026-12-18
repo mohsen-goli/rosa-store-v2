@@ -3,6 +3,7 @@ import { Minus, Plus, Trash2, ShoppingBag } from "lucide-react";
 import { useCart } from "../CartContext";
 import { useCatalog } from "../CatalogContext";
 import { useI18n } from "../i18n";
+import { discountedUnitPrice, lineTotal, marketTotals } from "../lib/pricing";
 
 function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
   return new Intl.NumberFormat(
@@ -28,7 +29,7 @@ export default function Cart() {
     const price = variant?.prices.find((p) => p.market === market);
 
     const unitPrice = price
-      ? price.amount * (1 - (variant?.discountPercent ?? 0) / 100)
+      ? discountedUnitPrice(price.amount, variant?.discountPercent ?? 0, price.currency)
       : null;
 
     return {
@@ -37,27 +38,26 @@ export default function Cart() {
       variant,
       price,
       unitPrice,
-      lineTotal: unitPrice !== null ? unitPrice * item.qty : null,
+      lineTotal: unitPrice !== null && price
+        ? lineTotal(unitPrice, item.qty, price.currency)
+        : null,
     };
   });
 
   const validProducts = cartProducts.filter((item) => item.lineTotal !== null);
 
-  const subtotal = validProducts.reduce(
-    (total, item) => total + (item.lineTotal ?? 0),
-    0,
-  );
-
   const currency = currentMarketSettings?.currency ?? "IRR";
-  const shippingFee = currentMarketSettings?.shippingFee ?? 0;
-  const freeShippingThreshold =
-    currentMarketSettings?.freeShippingThreshold ?? null;
 
-  const hasFreeShipping =
-    freeShippingThreshold !== null && subtotal >= freeShippingThreshold;
-
-  const shipping = hasFreeShipping ? 0 : shippingFee;
-  const total = subtotal + shipping;
+  // Same formula as create_order_secure(): the cart summary must equal the
+  // amount the server will charge.
+  const { subtotal, shipping, total } = marketTotals(
+    validProducts.flatMap((line) =>
+      line.unitPrice === null ? [] : [{ unitPrice: line.unitPrice, quantity: line.item.qty }],
+    ),
+    currency,
+    currentMarketSettings?.shippingFee ?? 0,
+    currentMarketSettings?.freeShippingThreshold ?? null,
+  );
 
   const hasInvalidItems = cartProducts.some(
     (item) =>

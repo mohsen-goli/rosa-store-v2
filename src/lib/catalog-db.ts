@@ -1,4 +1,5 @@
 ﻿import { supabase, hasSupabase } from './supabase'
+import { irrToUsdAmount } from './pricing'
 import type {
   CatalogProduct,
   Lang,
@@ -65,13 +66,13 @@ function mapVariant(row: VariantRow): ProductVariant {
     { market: 'iran', currency: 'IRR', amount: Number(row.price_irr) },
   ]
 
-  // Every active variant must have an international price. When an
-  // explicit USD price is not stored, derive it from the canonical IRR price.
-  // Exchange rate confirmed for ROSA: 1 USD = 2,500,000 IRR.
+  // Every active variant must have an international price. When an explicit
+  // USD price is not stored, derive it from the canonical IRR price with the
+  // same rate create_order_secure() uses (see src/lib/pricing.ts).
   const usdAmount =
     row.price_usd_cents !== null
       ? Number(row.price_usd_cents) / 100
-      : Number(row.price_irr) / 2_500_000
+      : irrToUsdAmount(Number(row.price_irr))
 
   prices.push({
     market: 'international',

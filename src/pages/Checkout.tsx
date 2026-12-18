@@ -7,6 +7,8 @@ import { useCatalog } from "../CatalogContext";
 import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import { createOrder } from "../lib/db";
+import { cartSignature, resolveCheckoutKey, type CheckoutKeyState } from "../lib/checkout-key";
+import { discountedUnitPrice, marketTotals } from "../lib/pricing";
 
 function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
   return new Intl.NumberFormat(
@@ -17,39 +19,6 @@ function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
       maximumFractionDigits: currency === "USD" ? 2 : 0,
     },
   ).format(amount);
-}
-
-/**
- * RFC 4122 v4 UUID used as the checkout idempotency key. `crypto.randomUUID` is
- * only available in secure contexts, so fall back to `getRandomValues` (and
- * finally Math.random) for older browsers.
- */
-function createIdempotencyKey(): string {
-  const webCrypto = globalThis.crypto;
-  if (webCrypto && typeof webCrypto.randomUUID === "function") {
-    return webCrypto.randomUUID();
-  }
-
-  const bytes = new Uint8Array(16);
-  if (webCrypto && typeof webCrypto.getRandomValues === "function") {
-    webCrypto.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
-
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
 }
 
 type CheckoutForm = {
@@ -85,7 +54,7 @@ export default function Checkout() {
 
   // Reused across retries of the same checkout attempt, so the database can
   // return the original order code instead of creating a duplicate order.
-  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const idempotencyRef = useRef<CheckoutKeyState | null>(null);
 
   const currency = currentMarketSettings?.currency ?? (market === "iran" ? "IRR" : "USD");
   const cartLines = useMemo(
@@ -95,7 +64,11 @@ export default function Checkout() {
         const variant = product?.variants.find((entry) => entry.id === item.variantId);
         const marketPrice = variant?.prices.find((price) => price.market === market);
         const unitPrice = marketPrice
-          ? marketPrice.amount * (1 - (variant?.discountPercent ?? 0) / 100)
+          ? discountedUnitPrice(
+              marketPrice.amount,
+              variant?.discountPercent ?? 0,
+              marketPrice.currency,
+            )
           : null;
         return {
           item,
@@ -118,26 +91,26 @@ export default function Checkout() {
       variant.stock < item.qty,
   );
 
-  const subtotal = cartLines.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0);
-  const shippingFee = currentMarketSettings?.shippingFee ?? 0;
-  const freeThreshold = currentMarketSettings?.freeShippingThreshold ?? null;
-  const shipping = freeThreshold !== null && subtotal >= freeThreshold ? 0 : shippingFee;
-  const total = subtotal + shipping;
+  // Same formula as create_order_secure(), so the summary the customer approves
+  // is the amount the database will charge.
+  const { subtotal, shipping, total } = marketTotals(
+    cartLines.flatMap((line) =>
+      line.unitPrice === null ? [] : [{ unitPrice: line.unitPrice, quantity: line.item.qty }],
+    ),
+    currency,
+    currentMarketSettings?.shippingFee ?? 0,
+    currentMarketSettings?.freeShippingThreshold ?? null,
+  );
 
-  const cartSignature = useMemo(
-    () =>
-      `${market}@${items
-        .map((item) => `${item.variantId}:${item.qty}`)
-        .sort()
-        .join("|")}`,
+  const signature = useMemo(
+    () => cartSignature(items, market),
     [items, market],
   );
 
   const getIdempotencyKey = () => {
-    if (idempotencyRef.current?.signature !== cartSignature) {
-      idempotencyRef.current = { signature: cartSignature, key: createIdempotencyKey() };
-    }
-    return idempotencyRef.current.key;
+    const resolved = resolveCheckoutKey(idempotencyRef.current, signature);
+    idempotencyRef.current = resolved.state;
+    return resolved.key;
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
