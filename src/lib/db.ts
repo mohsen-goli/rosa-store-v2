@@ -2,6 +2,11 @@
 // expects, so swapping the backing store (Supabase ⇄ local demo) is invisible
 // to components.
 import { supabase, hasSupabase } from './supabase'
+import {
+  LEGACY_FALLBACK_FLAG,
+  ORDER_RPC_OUTDATED,
+  planOrderRpcFailure,
+} from './order-rpc'
 import { products as fallbackProducts, type Product, type Category } from '../data'
 import type { Order } from '../store'
 
@@ -87,15 +92,8 @@ export async function fetchProducts(): Promise<Product[]> {
   return (data as unknown as LegacyCatalogRow[]).map(mapLegacyCatalogRow)
 }
 
-// Realtime: call the given callback whenever any product row changes.
-export function subscribeProducts(onChange: () => void): () => void {
-  if (!hasSupabase || !supabase) return () => {}
-  const channel = supabase
-    .channel('public:products')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, onChange)
-    .subscribe()
-  return () => { supabase?.removeChannel(channel) }
-}
+// Realtime catalog updates are handled by src/lib/catalog-db.ts
+// (subscribeCatalog), which covers both `products` and `product_variants`.
 
 // -------------------- AUTH --------------------
 export async function authSignUp(email: string, password: string, fullName?: string) {
@@ -126,6 +124,15 @@ export type DbOrderInput = {
   subtotal?: number
   shipping?: number
   total?: number
+  /**
+   * Client-generated UUID reused for every retry of the same checkout attempt.
+   * The database stores it on the order and returns the original order code for
+   * repeats, so a retried submit can never create a second order.
+   *
+   * Required: there is no code path that places an order without duplicate
+   * protection. `src/lib/checkout-attempt.ts` always supplies one.
+   */
+  idempotencyKey: string
   customer: Order['customer'] & { market?: 'iran' | 'international'; currency?: 'IRR' | 'USD' }
   items: {
     productId?: string
@@ -137,8 +144,32 @@ export type DbOrderInput = {
 }
 
 /**
- * Order prices, discounts, shipping and snapshots are calculated by the
- * database function. Values supplied by the browser are intentionally ignored.
+ * Opt-in for the 3-argument overload (see src/lib/order-rpc.ts). Unset in every
+ * normal build, so a missing idempotency overload blocks checkout loudly
+ * instead of silently dropping duplicate protection.
+ */
+const ALLOW_LEGACY_ORDER_RPC =
+  String(import.meta.env.VITE_ALLOW_LEGACY_ORDER_RPC ?? '').toLowerCase() === 'true'
+
+/** One retry gives PostgREST time to reload a stale schema cache. */
+const ORDER_RPC_RETRY_DELAY_MS = 750
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Order prices, discounts, shipping, stock deduction and snapshots are
+ * calculated by the database function. Values supplied by the browser are
+ * intentionally ignored.
+ *
+ * Idempotency rollout (see planOrderRpcFailure):
+ *   1. call the 4-arg overload with p_idempotency_key
+ *   2. on PGRST202 wait once and retry — a stale schema cache, not a missing
+ *      migration
+ *   3. still missing => throw `order_rpc_outdated` (checkout fails closed)
+ *      unless the build opted into the legacy overload, in which case the call
+ *      is repeated without the key and the loss of deduplication is logged.
  */
 export async function createOrder(input: DbOrderInput): Promise<string> {
   if (!hasSupabase || !supabase) throw new Error('supabase_not_configured')
@@ -156,7 +187,7 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
     return { variantId: item.variantId, qty: item.qty }
   })
 
-  const { data, error } = await supabase.rpc('create_order_secure', {
+  const basePayload = {
     p_market: input.customer.market ?? 'iran',
     p_customer: {
       name: input.customer.name,
@@ -168,7 +199,69 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
       note: input.customer.note ?? null,
     },
     p_items: items,
-  })
+  }
+
+  // Typed as required, but this is the boundary with untyped callers: an empty
+  // key must fail here rather than reach the non-idempotent overload.
+  const idempotencyKey = typeof input.idempotencyKey === 'string' ? input.idempotencyKey.trim() : ''
+  if (!idempotencyKey) throw new Error('idempotency_key_required')
+
+  const callPrimary = () =>
+    supabase!.rpc('create_order_secure', {
+      ...basePayload,
+      p_idempotency_key: idempotencyKey,
+    })
+
+  const callLegacy = () => supabase!.rpc('create_order_secure', basePayload)
+
+  let result = await callPrimary()
+  let retries = 0
+
+  for (;;) {
+    const plan = planOrderRpcFailure({
+      error: result.error,
+      hasIdempotencyKey: true,
+      retries,
+      allowLegacyFallback: ALLOW_LEGACY_ORDER_RPC,
+    })
+
+    if (plan.action === 'accept') break
+
+    if (plan.action === 'retry') {
+      retries += 1
+      console.warn(
+        '[rosa] create_order_secure 4-arg overload not in the schema cache yet; retrying once',
+      )
+      await delay(ORDER_RPC_RETRY_DELAY_MS)
+      result = await callPrimary()
+      continue
+    }
+
+    if (plan.action === 'legacy') {
+      // Only reachable when VITE_ALLOW_LEGACY_ORDER_RPC opted in explicitly.
+      console.warn(
+        `[rosa] ${LEGACY_FALLBACK_FLAG}=true: create_order_secure has no idempotency ` +
+          'overload, placing the order without duplicate protection',
+      )
+      result = await callLegacy()
+      retries += 1
+      continue
+    }
+
+    if (plan.reason === 'rpc_outdated') {
+      throw new Error(ORDER_RPC_OUTDATED)
+    }
+
+    if (plan.reason === 'idempotency_required') {
+      // Unreachable from the storefront (the key is required above), kept so a
+      // future caller without a key can never fall through to an order.
+      throw new Error('idempotency_key_required')
+    }
+
+    break
+  }
+
+  const { data, error } = result
 
   if (error) {
     throw new Error(`Secure order creation failed: ${error.message}`)

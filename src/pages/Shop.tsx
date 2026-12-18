@@ -6,6 +6,7 @@ import CatalogProductCard from "../components/CatalogProductCard";
 import { useI18n } from "../i18n";
 import { useCatalog } from "../CatalogContext";
 import type { CatalogProduct, Category, Market } from "../types/catalog";
+import { discountedUnitPrice } from "../lib/pricing";
 
 type SortKey = "newest" | "cheapest" | "expensive" | "mostRated" | "mostOff";
 
@@ -19,7 +20,7 @@ function getProductPrice(product: CatalogProduct, market: Market) {
 
   if (!price) return null;
 
-  return price.amount * (1 - (variant?.discountPercent ?? 0) / 100);
+  return discountedUnitPrice(price.amount, variant?.discountPercent ?? 0, price.currency);
 }
 
 function formatAmount(amount: number, lang: string) {
@@ -64,7 +65,7 @@ export default function Shop() {
   const maxAvailablePrice = Math.max(0, ...availablePrices);
 
   const filtered = useMemo(() => {
-    let list = activeProducts.filter((product) => {
+    const list = activeProducts.filter((product) => {
       if (cat && CATS.includes(cat as Category) && product.category !== cat) {
         return false;
       }

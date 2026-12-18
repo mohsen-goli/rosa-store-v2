@@ -2,6 +2,12 @@
 
 > فروشگاه زیبایی لوکس، تمام‌تعاملی، چندزبانه (فا/en/ar)، React + TypeScript + Vite + Tailwind v4 + Supabase.
 
+> ⚠️ **این سند تاریخی است / This document is historical (2026-12-18).**
+> فایل `SUPABASE_SCHEMA.sql` دیگر معتبر نیست و **نباید** اجرا شود. مرجع فعلی:
+> [`docs/database.md`](./docs/database.md) برای وضعیت واقعی دیتابیس و
+> [`supabase/migrations/`](./supabase/migrations/README.md) برای تغییرات.
+> The schema file referenced below is an outdated v1 draft. Do not run it.
+
 این مستند همهٔ آنچه برای **گرفتن کدها، اجرا روی سرور خودتان، و وصل‌کردن به Supabase/دشبورد ادمینِ موجود** نیاز دارید را یکجا گردآوری می‌کند.
 
 ---
