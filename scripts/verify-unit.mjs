@@ -421,10 +421,41 @@ check('a business error keeps its own reason', plan({ error: stockError }).reaso
 check('the first missing overload waits for the schema cache', plan({ error: PGRST202 }).action, 'retry');
 check('a still-missing overload fails closed', plan({ error: PGRST202, retries: 1 }).action, 'fail');
 check('failing closed reports a deploy problem', plan({ error: PGRST202, retries: 1 }).reason, 'rpc_outdated');
+check('a business error is never treated as a rollout problem', plan({ error: stockError }).action !== 'legacy', true);
+
+// The legacy 3-arg overload is reachable *only* through the explicit opt-in.
 check('the legacy overload is used only when enabled', plan({ error: PGRST202, retries: 1, allowLegacyFallback: true }).action, 'legacy');
 check('the legacy override is reported as an opt-in', plan({ error: PGRST202, retries: 1, allowLegacyFallback: true }).reason, 'opt_in');
 check('the legacy path is bounded to one attempt', plan({ error: PGRST202, retries: 2, allowLegacyFallback: true }).action, 'fail');
-check('no key + missing overload uses the legacy path', plan({ error: PGRST202, retries: 1, hasIdempotencyKey: false }).reason, 'no_key');
+
+// A missing key must fail closed — it used to fall through to the 3-arg RPC.
+check('a missing key fails closed', plan({ error: PGRST202, hasIdempotencyKey: false }).action, 'fail');
+check('a missing key reports why', plan({ error: PGRST202, hasIdempotencyKey: false }).reason, 'idempotency_required');
+check('a missing key is not retried pointlessly', plan({ error: PGRST202, hasIdempotencyKey: false }).action !== 'retry', true);
+check('a missing key cannot reach the legacy overload', plan({ error: PGRST202, hasIdempotencyKey: false, retries: 1 }).action !== 'legacy', true);
+check('a missing key still fails closed on a later retry', plan({ error: PGRST202, hasIdempotencyKey: false, retries: 3 }).action, 'fail');
+check('only the opt-in lets a keyless call reach the legacy overload', plan({ error: PGRST202, hasIdempotencyKey: false, allowLegacyFallback: true }).reason, 'opt_in');
+
+// Exhaustive proof: without the opt-in, no (key, retries) combination can ever
+// produce the legacy action.
+{
+  const combos = [];
+  for (const hasKey of [true, false]) {
+    for (const retries of [0, 1, 2, 3]) {
+      for (const error of [null, PGRST202, stockError]) {
+        const result = planOrderRpcFailure({
+          error,
+          hasIdempotencyKey: hasKey,
+          retries,
+          allowLegacyFallback: false,
+        });
+        if (result.action === 'legacy') combos.push({ hasKey, retries, error: error?.code ?? 'none' });
+      }
+    }
+  }
+  check('no non-opt-in combination reaches the legacy overload', combos.length, 0);
+}
+
 checkTrue('PGRST202 is recognised as a missing overload', isMissingRpcOverload(PGRST202));
 checkTrue('the message is recognised without a code', isMissingRpcOverload({ message: 'Could not find the function public.create_order_secure' }));
 checkTrue('a stock error is not mistaken for a deploy problem', !isMissingRpcOverload(stockError));
