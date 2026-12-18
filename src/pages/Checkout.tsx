@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CheckCircle2, Loader2 } from "lucide-react";
 
@@ -17,6 +17,39 @@ function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
       maximumFractionDigits: currency === "USD" ? 2 : 0,
     },
   ).format(amount);
+}
+
+/**
+ * RFC 4122 v4 UUID used as the checkout idempotency key. `crypto.randomUUID` is
+ * only available in secure contexts, so fall back to `getRandomValues` (and
+ * finally Math.random) for older browsers.
+ */
+function createIdempotencyKey(): string {
+  const webCrypto = globalThis.crypto;
+  if (webCrypto && typeof webCrypto.randomUUID === "function") {
+    return webCrypto.randomUUID();
+  }
+
+  const bytes = new Uint8Array(16);
+  if (webCrypto && typeof webCrypto.getRandomValues === "function") {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
 }
 
 type CheckoutForm = {
@@ -49,6 +82,10 @@ export default function Checkout() {
     note: "",
   });
   const [errors, setErrors] = useState<Record<string, boolean>>({});
+
+  // Reused across retries of the same checkout attempt, so the database can
+  // return the original order code instead of creating a duplicate order.
+  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const currency = currentMarketSettings?.currency ?? (market === "iran" ? "IRR" : "USD");
   const cartLines = useMemo(
@@ -86,6 +123,22 @@ export default function Checkout() {
   const freeThreshold = currentMarketSettings?.freeShippingThreshold ?? null;
   const shipping = freeThreshold !== null && subtotal >= freeThreshold ? 0 : shippingFee;
   const total = subtotal + shipping;
+
+  const cartSignature = useMemo(
+    () =>
+      `${market}@${items
+        .map((item) => `${item.variantId}:${item.qty}`)
+        .sort()
+        .join("|")}`,
+    [items, market],
+  );
+
+  const getIdempotencyKey = () => {
+    if (idempotencyRef.current?.signature !== cartSignature) {
+      idempotencyRef.current = { signature: cartSignature, key: createIdempotencyKey() };
+    }
+    return idempotencyRef.current.key;
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -131,9 +184,11 @@ export default function Checkout() {
           market,
           currency,
         },
+        idempotencyKey: getIdempotencyKey(),
         items: orderItems,
       });
 
+      idempotencyRef.current = null;
       clearMarketCart();
       setDone(orderCode);
     } catch (error) {

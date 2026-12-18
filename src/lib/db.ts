@@ -87,15 +87,8 @@ export async function fetchProducts(): Promise<Product[]> {
   return (data as unknown as LegacyCatalogRow[]).map(mapLegacyCatalogRow)
 }
 
-// Realtime: call the given callback whenever any product row changes.
-export function subscribeProducts(onChange: () => void): () => void {
-  if (!hasSupabase || !supabase) return () => {}
-  const channel = supabase
-    .channel('public:products')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, onChange)
-    .subscribe()
-  return () => { supabase?.removeChannel(channel) }
-}
+// Realtime catalog updates are handled by src/lib/catalog-db.ts
+// (subscribeCatalog), which covers both `products` and `product_variants`.
 
 // -------------------- AUTH --------------------
 export async function authSignUp(email: string, password: string, fullName?: string) {
@@ -126,6 +119,12 @@ export type DbOrderInput = {
   subtotal?: number
   shipping?: number
   total?: number
+  /**
+   * Client-generated UUID reused for every retry of the same checkout attempt.
+   * The database stores it on the order and returns the original order code for
+   * repeats, so a retried submit can never create a second order.
+   */
+  idempotencyKey?: string
   customer: Order['customer'] & { market?: 'iran' | 'international'; currency?: 'IRR' | 'USD' }
   items: {
     productId?: string
@@ -136,9 +135,22 @@ export type DbOrderInput = {
   }[]
 }
 
+type RpcError = { code?: string; message?: string }
+
 /**
- * Order prices, discounts, shipping and snapshots are calculated by the
- * database function. Values supplied by the browser are intentionally ignored.
+ * PostgREST reports an unknown function overload as PGRST202. This happens
+ * while the database still runs the 3-argument version of create_order_secure
+ * (migration 20261218090000 not applied yet).
+ */
+function isMissingRpcOverload(error: RpcError | null): boolean {
+  if (!error) return false
+  return error.code === 'PGRST202' || /could not find the function/i.test(error.message ?? '')
+}
+
+/**
+ * Order prices, discounts, shipping, stock deduction and snapshots are
+ * calculated by the database function. Values supplied by the browser are
+ * intentionally ignored.
  */
 export async function createOrder(input: DbOrderInput): Promise<string> {
   if (!hasSupabase || !supabase) throw new Error('supabase_not_configured')
@@ -156,7 +168,7 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
     return { variantId: item.variantId, qty: item.qty }
   })
 
-  const { data, error } = await supabase.rpc('create_order_secure', {
+  const basePayload = {
     p_market: input.customer.market ?? 'iran',
     p_customer: {
       name: input.customer.name,
@@ -168,7 +180,26 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
       note: input.customer.note ?? null,
     },
     p_items: items,
+  }
+
+  const attempt = await supabase.rpc('create_order_secure', {
+    ...basePayload,
+    p_idempotency_key: input.idempotencyKey ?? null,
   })
+
+  let { data, error } = attempt
+
+  // Rollout safety: until migration 20261218090000 is applied the project only
+  // exposes the 3-argument overload. Retry without the key so checkout keeps
+  // working; stock deduction still happens, only retry de-duplication is lost.
+  if (error && isMissingRpcOverload(error)) {
+    console.warn(
+      '[rosa] create_order_secure has no idempotency overload yet; retrying without p_idempotency_key',
+    )
+    const retry = await supabase.rpc('create_order_secure', basePayload)
+    data = retry.data
+    error = retry.error
+  }
 
   if (error) {
     throw new Error(`Secure order creation failed: ${error.message}`)
