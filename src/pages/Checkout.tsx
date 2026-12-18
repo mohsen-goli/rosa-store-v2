@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CheckCircle2, Loader2 } from "lucide-react";
 
@@ -7,7 +7,12 @@ import { useCatalog } from "../CatalogContext";
 import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import { createOrder } from "../lib/db";
-import { cartSignature, resolveCheckoutKey, type CheckoutKeyState } from "../lib/checkout-key";
+import { cartSignature, createIdempotencyKey } from "../lib/checkout-key";
+import {
+  browserStore,
+  clearCheckoutAttempt,
+  resolveCheckoutAttempt,
+} from "../lib/checkout-attempt";
 import { discountedUnitPrice, marketTotals } from "../lib/pricing";
 
 function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
@@ -52,9 +57,11 @@ export default function Checkout() {
   });
   const [errors, setErrors] = useState<Record<string, boolean>>({});
 
-  // Reused across retries of the same checkout attempt, so the database can
-  // return the original order code instead of creating a duplicate order.
-  const idempotencyRef = useRef<CheckoutKeyState | null>(null);
+  // The idempotency attempt is persisted (localStorage), not held in a ref: it
+  // has to survive a page reload, a second tab and the browser being closed
+  // mid-request, otherwise a retry becomes a duplicate order.
+  const attemptStore = useMemo(() => browserStore(), []);
+  const userId = user?.id ?? null;
 
   const currency = currentMarketSettings?.currency ?? (market === "iran" ? "IRR" : "USD");
   const cartLines = useMemo(
@@ -107,11 +114,6 @@ export default function Checkout() {
     [items, market],
   );
 
-  const getIdempotencyKey = () => {
-    const resolved = resolveCheckoutKey(idempotencyRef.current, signature);
-    idempotencyRef.current = resolved.state;
-    return resolved.key;
-  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -151,17 +153,26 @@ export default function Checkout() {
         qty: item.qty,
       }));
 
+      // Same cart + same market => same key, including after a reload or from a
+      // second tab. A changed cart or market resolves to a different slot.
+      const { key: idempotencyKey } = resolveCheckoutAttempt(attemptStore, signature, userId, {
+        generate: createIdempotencyKey,
+      });
+
       const orderCode = await createOrder({
         customer: {
           ...form,
           market,
           currency,
         },
-        idempotencyKey: getIdempotencyKey(),
+        idempotencyKey,
         items: orderItems,
       });
 
-      idempotencyRef.current = null;
+      // Only a confirmed success clears the attempt. A failed or ambiguous
+      // response keeps it, so the retry reuses the key and the database returns
+      // the original order instead of charging/creating a second one.
+      clearCheckoutAttempt(attemptStore, signature, userId, { key: idempotencyKey });
       clearMarketCart();
       setDone(orderCode);
     } catch (error) {
@@ -172,10 +183,15 @@ export default function Checkout() {
           : error instanceof Error
             ? error.message
             : String(error);
+      const outdated = details.includes("order_rpc_outdated");
       setSubmitErr(
-        lang === "fa"
-          ? `ثبت سفارش انجام نشد: ${details || "خطای نامشخص"}`
-          : `Order could not be placed: ${details || "Unknown error"}`,
+        outdated
+          ? lang === "fa"
+            ? "سرویس ثبت سفارش در حال به‌روزرسانی است. لطفاً چند لحظه بعد دوباره تلاش کنید."
+            : "Our order service is being updated. Please try again in a moment."
+          : lang === "fa"
+            ? `ثبت سفارش انجام نشد: ${details || "خطای نامشخص"}`
+            : `Order could not be placed: ${details || "Unknown error"}`,
       );
     } finally {
       setSubmitting(false);

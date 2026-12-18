@@ -13,11 +13,13 @@
  *     after a validation error still resolves to the same attempt
  * Item order is normalised away: the same items in a different order are the
  * same purchase.
+ *
+ * This module only derives the signature and mints keys. The lifecycle — which
+ * key an attempt is using, and when it is cleared — lives in
+ * src/lib/checkout-attempt.ts, which persists it across reloads and tabs.
  */
 
 export type CheckoutLine = { variantId: string; qty: number };
-
-export type CheckoutKeyState = { signature: string; key: string };
 
 /** Stable signature for "the same cart in the same market". */
 export function cartSignature(
@@ -61,21 +63,4 @@ export function createIdempotencyKey(): string {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
-}
-
-/**
- * Returns the key to use for this attempt, reusing the previous one only when
- * the signature is unchanged.
- */
-export function resolveCheckoutKey(
-  state: CheckoutKeyState | null,
-  signature: string,
-  generate: () => string = createIdempotencyKey,
-): { state: CheckoutKeyState; key: string } {
-  if (state && state.signature === signature) {
-    return { state, key: state.key };
-  }
-
-  const next: CheckoutKeyState = { signature, key: generate() };
-  return { state: next, key: next.key };
 }
