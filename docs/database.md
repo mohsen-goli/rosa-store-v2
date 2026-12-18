@@ -172,6 +172,23 @@ All four are **not applied**. They are written to be additive and reversible.
 | `20261218092000_profile_role_guard.sql` | `BEFORE UPDATE` trigger on `profiles` that rejects any `role` change unless the caller is `service_role` (JWT) or a direct superuser session; also maintains `profiles.updated_at`. | Low. |
 | `20261218093000_realtime_catalog_publication.sql` | Adds `products` and `product_variants` to `supabase_realtime`. | Low. Slightly more WAL/Realtime traffic. |
 
+### Offline verification (do this before touching production)
+
+```bash
+npm run verify:migrations
+```
+
+Boots a disposable PostgreSQL **17.12** cluster (same major as production) in a
+temp directory — no Docker, no network, the live project is never contacted —
+builds a fixture that mirrors the live table/column/ACL shape, applies the four
+migrations in order and asserts 42 behaviours, including two genuinely
+concurrent connections racing the same idempotency key.
+
+Last run on this branch: **42/42 passing**, `PostgreSQL 17.12`. It caught one
+real defect before review: `orders.idempotency_key` was declared `text` while
+the RPC parameter is `uuid`, which failed with `operator does not exist:
+text = uuid` on the first call. The column is now `uuid`.
+
 ### Apply order
 
 1. Review + approve.

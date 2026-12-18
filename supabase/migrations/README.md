@@ -40,6 +40,16 @@ Version stamps that differ only in name (`20261120000000` ↔ `20261120135447`,
 `20261120150000` ↔ `20261120141731`, `20261120152400` ↔ `20261120152401`) must
 **not** be renamed: the recorded version wins.
 
+## Verify before applying
+
+```bash
+npm run verify:migrations
+```
+
+Applies every `20261218*` migration to a throw-away PostgreSQL 17.12 cluster and
+asserts stock deduction, retry de-duplication, exactly-once restock, the
+privilege matrix and the role guard. See `docs/database.md` §5.
+
 ## Pending (not applied)
 
 | File | Purpose |
