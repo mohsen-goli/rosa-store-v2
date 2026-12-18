@@ -277,6 +277,11 @@ try {
   await client2.connect();
   await client2.query(`select set_config('test.uid', '${CUSTOMER_ID}', false)`);
 
+  // Leave exactly one unit. The first request consumes it; a concurrent retry
+  // with the same key must wait, find the committed order, and return its code
+  // rather than failing the stock check.
+  await q(`update public.product_variants set stock=1 where id='${VARIANT2_ID}'`);
+
   const raceKey = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const raceSql = `select public.create_order_secure('iran', ${cust},
     '[{"variantId":"${VARIANT2_ID}","qty":1}]'::jsonb, '${raceKey}'::uuid) as code`;
@@ -288,11 +293,11 @@ try {
 
   const raceOrders = await one(`select count(*)::int as n from public.orders where idempotency_key='${raceKey}'`);
   const raceStock = await one(`select stock from public.product_variants where id='${VARIANT2_ID}'`);
-  check('concurrent duplicate submits both resolve to one order',
-    raceOrders.n === 1 && (raceA.ok === raceB.ok || !!raceB.err),
-    `orders=${raceOrders.n} a=${raceA.ok} b=${raceB.ok ?? raceB.err}`);
-  check('concurrent duplicate submits deduct stock once',
-    (raceA.err === undefined || raceB.err === undefined) && raceStock.stock >= 8 && raceStock.stock <= 9,
+  check('concurrent duplicate submits both return the same order code',
+    raceOrders.n === 1 && !!raceA.ok && raceA.ok === raceB.ok,
+    `orders=${raceOrders.n} a=${raceA.ok ?? '(failed)'} b=${raceB.ok ?? raceB.err}`);
+  check('concurrent duplicate submits succeed even when the first consumes the final unit',
+    raceStock.stock === 0,
     `stock=${raceStock.stock}`);
   await client2.end();
 
