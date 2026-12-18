@@ -436,6 +436,20 @@ check('a missing key cannot reach the legacy overload', plan({ error: PGRST202, 
 check('a missing key still fails closed on a later retry', plan({ error: PGRST202, hasIdempotencyKey: false, retries: 3 }).action, 'fail');
 check('only the opt-in lets a keyless call reach the legacy overload', plan({ error: PGRST202, hasIdempotencyKey: false, allowLegacyFallback: true }).reason, 'opt_in');
 
+// The keyless gate runs before the error is inspected, so it also covers the
+// case where the call apparently succeeded (and every other error shape).
+check('a keyless call fails even when nothing errored', plan({ hasIdempotencyKey: false }).action, 'fail');
+check('a keyless success still reports idempotency_required', plan({ hasIdempotencyKey: false }).reason, 'idempotency_required');
+check('a keyless business error is reported as idempotency_required, not error', plan({ error: stockError, hasIdempotencyKey: false }).reason, 'idempotency_required');
+check('the keyless gate precedes the accept path', plan({ hasIdempotencyKey: false }).action !== 'accept', true);
+check('a keyless call never reaches the legacy overload on success', plan({ hasIdempotencyKey: false, allowLegacyFallback: true }).action !== 'legacy', true);
+check('the opt-in accepts a successful keyless call instead of replaying it', plan({ hasIdempotencyKey: false, allowLegacyFallback: true }).action, 'accept');
+check('a keyless business error is not converted into a legacy call', plan({ error: stockError, hasIdempotencyKey: false, allowLegacyFallback: true }).action, 'fail');
+
+// Retry behaviour for valid keys is unchanged by the reordering.
+check('a valid key still retries once on a missing overload', plan({ error: PGRST202, retries: 0 }).action, 'retry');
+check('a valid key still accepts a successful response', plan({ error: null, retries: 0 }).action, 'accept');
+
 // Exhaustive proof: without the opt-in, no (key, retries) combination can ever
 // produce the legacy action.
 {
