@@ -11,10 +11,11 @@
  * deducts stock twice. So the fallback is decided here, in one pure function,
  * and the 3-argument overload is **unreachable without an explicit opt-in**:
  *
+ *   no idempotency key at all   -> fail with `idempotency_required`, whatever
+ *                                  the response was (checked first)
  *   attempt 1 (no key support)  -> wait and retry once   (stale schema cache)
  *   attempt 2 (still missing)   -> fail with `order_rpc_outdated`
- *   no idempotency key at all   -> fail with `idempotency_required`
- *   either of the above         -> the 3-arg overload, but only when the build
+ *   any of the above            -> the 3-arg overload, but only when the build
  *                                  sets VITE_ALLOW_LEGACY_ORDER_RPC=true
  *
  * There is no "no key, so use the legacy call" escape hatch: a call without a
@@ -77,17 +78,24 @@ export function planOrderRpcFailure({
   retries,
   allowLegacyFallback,
 }: OrderRpcPlanInput): OrderRpcPlan {
+  // The missing-key gate is evaluated *first*, before the error is inspected —
+  // including before a successful response. A call that did not carry a key can
+  // never proceed as though it had duplicate protection, whatever came back.
+  if (!hasIdempotencyKey) {
+    if (!allowLegacyFallback) {
+      return { action: "fail", reason: "idempotency_required" };
+    }
+
+    // Explicit opt-in only. A call that already returned data is accepted, not
+    // repeated through the 3-arg overload: replaying it would place a second
+    // order, which is the very outcome this module exists to prevent.
+    if (!error) return { action: "accept" };
+    if (!isMissingRpcOverload(error)) return { action: "fail", reason: "error" };
+    return { action: "legacy", reason: "opt_in" };
+  }
+
   if (!error) return { action: "accept" };
   if (!isMissingRpcOverload(error)) return { action: "fail", reason: "error" };
-
-  // A call with no key can never be "fixed" by retrying: the retry would send
-  // the same missing key. Fail closed, and only reach the legacy overload when
-  // the build explicitly asked for it.
-  if (!hasIdempotencyKey) {
-    return allowLegacyFallback
-      ? { action: "legacy", reason: "opt_in" }
-      : { action: "fail", reason: "idempotency_required" };
-  }
 
   if (retries === 0) return { action: "retry", reason: "schema_cache" };
 
