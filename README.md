@@ -23,13 +23,13 @@ but nothing is written to a database.
 ```bash
 npm run build          # tsc -b + sitemap + vite build
 npm run lint           # eslint
-npm run verify         # 168 offline assertions (see below)
+npm run verify         # 177 offline assertions (see below)
 ```
 
 `npm run verify` is the safety net for the money path and the pending
 migrations. It needs no network and never touches Supabase:
 
-* `npm run verify:unit` — 104 pure checks on the shared money helpers
+* `npm run verify:unit` — 113 pure checks on the shared money helpers
   (`src/lib/pricing.ts`), the persisted checkout attempt
   (`src/lib/checkout-attempt.ts`) and the idempotency rollout policy
   (`src/lib/order-rpc.ts`).
