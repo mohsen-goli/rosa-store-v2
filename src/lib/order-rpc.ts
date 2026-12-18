@@ -9,15 +9,19 @@
  * Dropping `p_idempotency_key` makes checkout "work" while silently removing
  * duplicate protection — a retried request then creates a second order and
  * deducts stock twice. So the fallback is decided here, in one pure function,
- * and it is **off by default**:
+ * and the 3-argument overload is **unreachable without an explicit opt-in**:
  *
  *   attempt 1 (no key support)  -> wait and retry once   (stale schema cache)
- *   attempt 2 (still missing)   -> fail with `order_rpc_outdated` unless the
- *                                  build explicitly opts into the legacy
- *                                  overload via VITE_ALLOW_LEGACY_ORDER_RPC
+ *   attempt 2 (still missing)   -> fail with `order_rpc_outdated`
+ *   no idempotency key at all   -> fail with `idempotency_required`
+ *   either of the above         -> the 3-arg overload, but only when the build
+ *                                  sets VITE_ALLOW_LEGACY_ORDER_RPC=true
  *
- * The legacy path is therefore an explicit, visible decision, never a silent
- * degradation, and the caller can never claim idempotency it does not have.
+ * There is no "no key, so use the legacy call" escape hatch: a call without a
+ * key fails closed exactly like a missing overload does. The only way to reach
+ * the non-idempotent overload is a deliberate, visible build-time decision that
+ * `db.ts` logs at call time, so the caller can never claim idempotency it does
+ * not have.
  */
 
 export type RpcErrorLike =
@@ -46,12 +50,20 @@ export function isMissingRpcOverload(error: RpcErrorLike): boolean {
 export type OrderRpcPlan =
   | { action: "accept" }
   | { action: "retry"; reason: "schema_cache" }
-  | { action: "legacy"; reason: "opt_in" | "no_key" }
-  | { action: "fail"; reason: "rpc_outdated" | "error" };
+  | { action: "legacy"; reason: "opt_in" }
+  | {
+      action: "fail";
+      reason: "rpc_outdated" | "error" | "idempotency_required";
+    };
 
 export type OrderRpcPlanInput = {
   error: RpcErrorLike;
-  /** True when the caller has an idempotency key to send. */
+  /**
+   * True when the caller has an idempotency key to send. Always true for the
+   * storefront (`DbOrderInput.idempotencyKey` is required); kept explicit so a
+   * caller without a key fails closed here instead of quietly ordering without
+   * duplicate protection.
+   */
   hasIdempotencyKey: boolean;
   /** How many times the primary (key-bearing) call has already been retried. */
   retries: number;
@@ -68,9 +80,16 @@ export function planOrderRpcFailure({
   if (!error) return { action: "accept" };
   if (!isMissingRpcOverload(error)) return { action: "fail", reason: "error" };
 
-  if (retries === 0) return { action: "retry", reason: "schema_cache" };
+  // A call with no key can never be "fixed" by retrying: the retry would send
+  // the same missing key. Fail closed, and only reach the legacy overload when
+  // the build explicitly asked for it.
+  if (!hasIdempotencyKey) {
+    return allowLegacyFallback
+      ? { action: "legacy", reason: "opt_in" }
+      : { action: "fail", reason: "idempotency_required" };
+  }
 
-  if (!hasIdempotencyKey) return { action: "legacy", reason: "no_key" };
+  if (retries === 0) return { action: "retry", reason: "schema_cache" };
 
   if (allowLegacyFallback && retries === 1) {
     return { action: "legacy", reason: "opt_in" };

@@ -128,8 +128,11 @@ export type DbOrderInput = {
    * Client-generated UUID reused for every retry of the same checkout attempt.
    * The database stores it on the order and returns the original order code for
    * repeats, so a retried submit can never create a second order.
+   *
+   * Required: there is no code path that places an order without duplicate
+   * protection. `src/lib/checkout-attempt.ts` always supplies one.
    */
-  idempotencyKey?: string
+  idempotencyKey: string
   customer: Order['customer'] & { market?: 'iran' | 'international'; currency?: 'IRR' | 'USD' }
   items: {
     productId?: string
@@ -198,7 +201,10 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
     p_items: items,
   }
 
-  const idempotencyKey = input.idempotencyKey ?? null
+  // Typed as required, but this is the boundary with untyped callers: an empty
+  // key must fail here rather than reach the non-idempotent overload.
+  const idempotencyKey = typeof input.idempotencyKey === 'string' ? input.idempotencyKey.trim() : ''
+  if (!idempotencyKey) throw new Error('idempotency_key_required')
 
   const callPrimary = () =>
     supabase!.rpc('create_order_secure', {
@@ -214,7 +220,7 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
   for (;;) {
     const plan = planOrderRpcFailure({
       error: result.error,
-      hasIdempotencyKey: Boolean(idempotencyKey),
+      hasIdempotencyKey: true,
       retries,
       allowLegacyFallback: ALLOW_LEGACY_ORDER_RPC,
     })
@@ -232,11 +238,10 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
     }
 
     if (plan.action === 'legacy') {
+      // Only reachable when VITE_ALLOW_LEGACY_ORDER_RPC opted in explicitly.
       console.warn(
-        plan.reason === 'opt_in'
-          ? `[rosa] ${LEGACY_FALLBACK_FLAG}=true: create_order_secure has no idempotency ` +
-              'overload, placing the order without duplicate protection'
-          : '[rosa] no idempotency key was supplied; calling the legacy 3-arg overload',
+        `[rosa] ${LEGACY_FALLBACK_FLAG}=true: create_order_secure has no idempotency ` +
+          'overload, placing the order without duplicate protection',
       )
       result = await callLegacy()
       retries += 1
@@ -245,6 +250,12 @@ export async function createOrder(input: DbOrderInput): Promise<string> {
 
     if (plan.reason === 'rpc_outdated') {
       throw new Error(ORDER_RPC_OUTDATED)
+    }
+
+    if (plan.reason === 'idempotency_required') {
+      // Unreachable from the storefront (the key is required above), kept so a
+      // future caller without a key can never fall through to an order.
+      throw new Error('idempotency_key_required')
     }
 
     break
