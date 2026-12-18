@@ -33,6 +33,9 @@
 --                   DELETE  wishlists,
 --                           products, product_variants, product_images,
 --                           product_translations           (admin policies)
+--                   (wishlists also gets UPDATE: required to plan the
+--                    storefront's upsert; no UPDATE policy exists, so it stays
+--                    fail-closed)
 --
 -- Why the admin grants stay: the ROSA Admin app (mohsen-goli/rosa-admin)
 -- writes products, translations, variants and images with the signed-in
@@ -80,7 +83,11 @@ grant select on
   public.site_feedback          -- admin triage list in ROSA Admin; never anon
 to authenticated;
 
-grant insert, delete on public.wishlists to authenticated;
+-- UPDATE is required by the storefront's `wishlists.upsert(...)` call:
+-- PostgreSQL refuses to plan `INSERT ... ON CONFLICT DO UPDATE` without the
+-- UPDATE privilege. There is no UPDATE policy on wishlists, so the conflict
+-- path still fails closed (as it does today, where the error is ignored).
+grant insert, update, delete on public.wishlists to authenticated;
 
 -- Profile editing: column-level only, exactly as before. `role` is
 -- deliberately absent and additionally protected by a trigger (next migration).
