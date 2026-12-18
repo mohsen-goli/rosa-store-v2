@@ -21,7 +21,7 @@
 --                           articles, article_translations, product_reviews
 --                   INSERT  newsletter_subscribers, site_feedback
 --   authenticated   SELECT  same as anon, plus profiles, orders, order_items,
---                           wishlists
+--                           wishlists, site_feedback
 --                   INSERT  newsletter_subscribers, site_feedback,
 --                           product_reviews, wishlists,
 --                           products, product_variants, product_images,
@@ -76,7 +76,8 @@ grant select on
   public.profiles,
   public.orders,
   public.order_items,
-  public.wishlists
+  public.wishlists,
+  public.site_feedback          -- admin triage list in ROSA Admin; never anon
 to authenticated;
 
 grant insert, delete on public.wishlists to authenticated;
