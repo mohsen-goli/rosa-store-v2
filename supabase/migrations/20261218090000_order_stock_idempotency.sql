@@ -47,7 +47,7 @@ begin;
 -- ---------------------------------------------------------------------------
 
 alter table public.orders
-  add column if not exists idempotency_key text;
+  add column if not exists idempotency_key uuid;
 
 comment on column public.orders.idempotency_key is
   'Client-supplied retry key (UUID). Unique per user; NULL for orders created before the key existed.';
