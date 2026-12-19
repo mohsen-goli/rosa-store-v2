@@ -64,7 +64,7 @@ export default function Shop() {
   const maxAvailablePrice = Math.max(0, ...availablePrices);
 
   const filtered = useMemo(() => {
-    let list = activeProducts.filter((product) => {
+    const list = activeProducts.filter((product) => {
       if (cat && CATS.includes(cat as Category) && product.category !== cat) {
         return false;
       }

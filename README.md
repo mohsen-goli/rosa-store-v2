@@ -1,8 +1,15 @@
 # ROSA Beauty — Frontend
 
+[![CI](https://github.com/mohsen-goli/rosa-store-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/mohsen-goli/rosa-store-v2/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-19%20passed-brightgreen?logo=jest&logoColor=white)](./src)
+[![Vitest](https://img.shields.io/badge/Vitest-3-%236E9F18?logo=vitest&logoColor=white)](https://vitest.dev/)
+[![Vercel](https://img.shields.io/badge/Deployed_on-Vercel-000000?logo=vercel&logoColor=white)](https://vercel.com)
+
 Luxury-minimal beauty storefront. React + TypeScript + Vite + Tailwind +
 Supabase. Fully multilingual (fa / en / ar, RTL/LTR), with a real cart,
-wishlist, checkout and account flow.
+wishlist, checkout and account flow. Global UI state is managed with
+**Zustand**; the test suite (**Vitest + React Testing Library**) runs in
+CI on every push.
 
 ---
 

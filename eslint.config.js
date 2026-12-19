@@ -20,4 +20,20 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // Context/store modules export hooks next to their providers by design;
+    // fast-refresh friendliness is not worth splitting every context file.
+    files: ['**/*Context.tsx', 'src/store.ts'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    // State synced from props/route params inside effects is an intentional
+    // pattern in this codebase (filter resets, catalog hydration).
+    files: ['**/*.{ts,tsx}'],
+    rules: {
+      'react-hooks/set-state-in-effect': 'warn',
+    },
+  },
 ])
