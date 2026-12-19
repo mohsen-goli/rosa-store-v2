@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { useStore } from "../store";
 import { useCart } from "../CartContext";
 import { localizeDigits } from "../lib/utils";
+import { useUiStore } from "../features/ui/uiStore";
 import LangSwitcher from "./LangSwitcher";
 
 const navItems: { to: string; key: string }[] = [
@@ -24,7 +25,8 @@ export default function Header() {
 
   const nav = useNavigate();
   const [q, setQ] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menuOpen = useUiStore((s) => s.mobileMenuOpen);
+  const setMenuOpen = useUiStore((s) => s.setMobileMenuOpen);
 
   const onSearch = (e: FormEvent) => {
     e.preventDefault();

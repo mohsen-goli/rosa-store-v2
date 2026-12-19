@@ -117,7 +117,7 @@ export default function Cart() {
       <div className="grid lg:grid-cols-[1fr_360px] gap-5">
         <div className="bg-white border border-ink-100 rounded-2xl overflow-hidden">
           {cartProducts.map(
-            ({ item, product, variant, unitPrice, lineTotal }) => {
+            ({ item, product, variant, unitPrice }) => {
               if (!product || !variant) {
                 return (
                   <div
