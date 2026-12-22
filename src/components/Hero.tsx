@@ -146,7 +146,9 @@ export default function Hero() {
   const ArrowPrevious = isRTL ? ArrowRight : ArrowLeft;
 
   return (
-    <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
+    <>
+      <link rel="preload" as="image" href={slides[0].image} fetchPriority="high" />
+      <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
       <div
         className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
@@ -244,6 +246,7 @@ export default function Hero() {
           </div>
         </div>
       </div>
-    </section>
+      </section>
+    </>
   );
 }
