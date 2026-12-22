@@ -148,17 +148,17 @@ export default function Hero() {
   return (
     <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
       <div
-        className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl bg-[#d8c9bd] text-white shadow-xl"
+        className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
       >
-        {/* A fixed responsive frame prevents layout shift; contain keeps every banner uncropped. */}
+        {/* Keep the original banner crop and responsive frame. */}
         {previousIndex !== null && (
           <img
             key={`previous-${slides[previousIndex].id}`}
             src={slides[previousIndex].image}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 z-0 h-full w-full object-contain object-center"
+            className="absolute inset-0 z-0 h-full w-full object-cover object-center"
             style={{ transform: isRTL ? "scaleX(-1)" : "none" }}
           />
         )}
