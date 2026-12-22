@@ -149,17 +149,17 @@ export default function Hero() {
   return (
     <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
       <div
-        className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
+        className="relative isolate overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
       >
-        {/* The image keeps its original aspect ratio: no crop and no filler background. */}
+        {/* Let the active image define the hero height so every slide keeps its full native aspect ratio. */}
         {previousIndex !== null && (
           <img
             key={`previous-${slides[previousIndex].id}`}
             src={slides[previousIndex].image}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 z-0 h-full w-full object-cover object-center"
+            className="absolute inset-0 z-0 h-full w-full object-contain object-center"
             style={{ transform: isRTL ? "scaleX(-1)" : "none" }}
           />
         )}
@@ -170,7 +170,7 @@ export default function Hero() {
           loading={i === 0 ? "eager" : "lazy"}
           fetchPriority={i === 0 ? "high" : "auto"}
           decoding="async"
-          className="hero-slide-fade absolute inset-0 z-[1] block h-full w-full object-cover object-center"
+          className="hero-slide-fade relative z-[1] block h-auto w-full object-contain object-center"
           style={{
             transform: isRTL ? "scaleX(-1)" : "none",
             backfaceVisibility: "hidden",
