@@ -169,7 +169,7 @@ export default function Hero() {
           loading={i === 0 ? "eager" : "lazy"}
           fetchPriority={i === 0 ? "high" : "auto"}
           decoding="async"
-          className="hero-slide-fade absolute inset-0 z-[1] block h-full w-full object-contain object-center"
+          className="hero-slide-fade absolute inset-0 z-[1] block h-full w-full object-cover object-center"
           style={{
             transform: isRTL ? "scaleX(-1)" : "none",
             backfaceVisibility: "hidden",
