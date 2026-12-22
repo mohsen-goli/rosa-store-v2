@@ -37,6 +37,14 @@ describe('Hero banner image sizing', () => {
     expect(images).toHaveLength(2)
     expect(images.every((image) => !image.classList.contains('object-cover'))).toBe(true)
     expect(images.every((image) => image.classList.contains('object-contain'))).toBe(true)
+    expect(images.find((image) => image.classList.contains('hero-slide-fade'))).toHaveAttribute(
+      'alt',
+      'Make Every Moment Memorable.',
+    )
+    expect(images.find((image) => image.getAttribute('aria-hidden') === 'true')).toHaveAttribute(
+      'alt',
+      '',
+    )
     expect(frame?.className).not.toMatch(/aspect-/)
   })
 })
