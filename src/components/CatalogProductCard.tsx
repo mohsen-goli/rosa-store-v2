@@ -130,14 +130,14 @@ export default function CatalogProductCard({ product }: Props) {
         )}
       </Link>
 
-      <div className="p-3.5 flex-1 flex flex-col gap-2">
-        <div className="text-[11px] text-brand-600 font-semibold">
+      <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col gap-2">
+        <div className="text-[10px] sm:text-[11px] text-brand-600 font-semibold">
           {product.brandName}
         </div>
 
         <Link
           to={`/product/${product.slug}`}
-          className="text-[13px] text-ink-900 font-semibold leading-snug line-clamp-2 min-h-9 hover:text-brand-600"
+          className="text-[12px] sm:text-[13px] text-ink-900 font-semibold leading-snug line-clamp-2 min-h-9 hover:text-brand-600"
         >
           {translation.title}
         </Link>
@@ -156,9 +156,9 @@ export default function CatalogProductCard({ product }: Props) {
             )}
 
             {finalPrice !== null ? (
-              <div className="text-sm font-extrabold text-ink-900">
+              <div className="text-xs sm:text-sm font-extrabold text-ink-900">
                 {formatAmount(finalPrice, lang)}
-                <span className="text-[10px] font-normal text-ink-500 ms-1">
+                <span className="text-[9px] sm:text-[10px] font-normal text-ink-500 ms-1">
                   {currencyLabel}
                 </span>
               </div>
@@ -179,7 +179,7 @@ export default function CatalogProductCard({ product }: Props) {
             onClick={handleAddToCart}
             aria-label={t("action.addCart")}
             title={t("action.addCart")}
-            className="w-9 h-9 shrink-0 rounded-full bg-brand-500 hover:bg-brand-600 disabled:bg-ink-300 text-white grid place-items-center transition"
+            className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-brand-500 hover:bg-brand-600 disabled:bg-ink-300 text-white grid place-items-center transition"
           >
             <ShoppingBag className="w-4 h-4" />
           </button>
