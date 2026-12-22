@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Clock, UserCircle2 } from 'lucide-react'
 import { articles } from '../data'
@@ -6,6 +7,14 @@ import { useI18n } from '../i18n'
 export default function Articles() {
   const { t, lang } = useI18n()
   const list = articles[lang]
+  const [visibleCount, setVisibleCount] = useState(1)
+
+  const loadMoreLabel = {
+    fa: 'مشاهده مقالات بیشتر',
+    en: 'Load more articles',
+    ar: 'عرض المزيد من المقالات',
+  }[lang]
+
   return (
     <section className="max-w-7xl mx-auto px-4 mt-12">
       <div className="flex items-end justify-between mb-5">
@@ -15,9 +24,14 @@ export default function Articles() {
         </div>
         <Link to="/magazine" className="text-brand-500 text-sm hover:text-brand-700">{t('action.viewAll')} →</Link>
       </div>
-      <div className="grid md:grid-cols-3 gap-4">
-        {list.map(a => (
-          <Link key={a.id} to={`/magazine/${a.id}`} className="group block bg-white rounded-2xl overflow-hidden border border-ink-100 hover:border-brand-200 hover:shadow-lg hover:shadow-brand-100/40 transition">
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {list.map((a, index) => (
+          <Link
+            key={a.id}
+            to={`/magazine/${a.id}`}
+            className={`group block bg-white rounded-2xl overflow-hidden border border-ink-100 hover:border-brand-200 hover:shadow-lg hover:shadow-brand-100/40 transition ${index >= visibleCount ? 'hidden md:block' : 'block'}`}
+          >
             <div className="aspect-4/3 overflow-hidden">
               <img src={a.image} alt={a.title} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
             </div>
@@ -32,6 +46,20 @@ export default function Articles() {
           </Link>
         ))}
       </div>
+
+      {visibleCount < list.length && (
+        <div className="mt-5 flex justify-center md:hidden">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((count) => Math.min(count + 2, list.length))}
+            aria-expanded={visibleCount > 1}
+            aria-controls="rosa-home-articles"
+            className="inline-flex items-center justify-center rounded-full border border-brand-200 px-6 py-3 text-sm font-semibold text-brand-600 hover:bg-brand-50 transition"
+          >
+            {loadMoreLabel}
+          </button>
+        </div>
+      )}
     </section>
   )
 }
