@@ -25,7 +25,7 @@ export default function Articles() {
         <Link to="/magazine" className="text-brand-500 text-sm hover:text-brand-700">{t('action.viewAll')} →</Link>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div id="rosa-home-articles" className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {list.map((a, index) => (
           <Link
             key={a.id}
