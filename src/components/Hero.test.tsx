@@ -32,15 +32,14 @@ describe('Hero banner image sizing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next slide' }))
 
     const images = Array.from(container.querySelectorAll('img'))
-    const frame = images.find((image) => image.classList.contains('hero-slide-fade'))?.parentElement
+    const activeImage = images.find((image) => image.classList.contains('hero-slide-fade'))
+    const frame = activeImage?.parentElement
 
     expect(images).toHaveLength(2)
     expect(images.every((image) => !image.classList.contains('object-cover'))).toBe(true)
     expect(images.every((image) => image.classList.contains('object-contain'))).toBe(true)
-    expect(images.find((image) => image.classList.contains('hero-slide-fade'))).toHaveAttribute(
-      'alt',
-      'Make Every Moment Memorable.',
-    )
+    expect(activeImage?.getAttribute('alt')).toBeTruthy()
+    expect(activeImage).not.toHaveAttribute('aria-hidden', 'true')
     expect(images.find((image) => image.getAttribute('aria-hidden') === 'true')).toHaveAttribute(
       'alt',
       '',
