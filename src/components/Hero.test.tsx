@@ -15,6 +15,17 @@ function renderHero() {
 }
 
 describe('Hero banner image sizing', () => {
+  it('preloads the first hero image only when the homepage hero is mounted', () => {
+    renderHero()
+
+    const preload = document.head.querySelector(
+      'link[rel="preload"][as="image"][href="https://rilwptahhvipusiwfjks.supabase.co/storage/v1/object/public/banners/rosa-hero-beauty.webp"]',
+    )
+
+    expect(preload).toBeInTheDocument()
+    expect(preload).toHaveAttribute('fetchpriority', 'high')
+  })
+
   it('preserves the original responsive banner crop on mobile and desktop', () => {
     const { container } = renderHero()
     const image = screen.getByRole('img', { name: 'زیبایی، امضای توست.' })
