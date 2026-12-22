@@ -131,7 +131,6 @@ export default function Hero() {
   const next = () => goTo((i + 1) % slides.length);
   const previous = () => goTo((i - 1 + slides.length) % slides.length);
 
-  // Give each slide more time, then crossfade gently into the next one.
   useEffect(() => {
     const timer = window.setTimeout(next, 5500);
     return () => window.clearTimeout(timer);
@@ -147,12 +146,14 @@ export default function Hero() {
   const ArrowPrevious = isRTL ? ArrowRight : ArrowLeft;
 
   return (
-    <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
+    <>
+      <link rel="preload" as="image" href={slides[0].image} fetchPriority="high" />
+      <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
       <div
         className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
       >
-        {/* The image keeps its original aspect ratio: no crop and no filler background. */}
+        {/* Keep the original banner crop and responsive frame. */}
         {previousIndex !== null && (
           <img
             key={`previous-${slides[previousIndex].id}`}
@@ -245,6 +246,7 @@ export default function Hero() {
           </div>
         </div>
       </div>
-    </section>
+      </section>
+    </>
   );
 }
