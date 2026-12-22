@@ -48,7 +48,8 @@ describe("Homepage product sections", () => {
     const desktopCarousel = Array.from(container.querySelectorAll("div")).find(
       (element) =>
         element.classList.contains("hidden") &&
-        element.classList.contains("sm:flex"),
+        element.classList.contains("sm:flex") &&
+        element.querySelectorAll('[data-testid="catalog-product-card"]').length === 8,
     );
 
     expect(desktopCarousel).toBeInTheDocument();
