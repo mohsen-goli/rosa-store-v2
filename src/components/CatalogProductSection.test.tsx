@@ -45,7 +45,11 @@ describe("Homepage product sections", () => {
 
   it("keeps the desktop horizontal product carousel available", () => {
     const { container } = renderSection();
-    const desktopCarousel = container.querySelector(".hidden.sm\\:flex");
+    const desktopCarousel = Array.from(container.querySelectorAll("div")).find(
+      (element) =>
+        element.classList.contains("hidden") &&
+        element.classList.contains("sm:flex"),
+    );
 
     expect(desktopCarousel).toBeInTheDocument();
     expect(desktopCarousel?.children).toHaveLength(8);
