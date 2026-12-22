@@ -32,8 +32,11 @@ describe('Hero banner image sizing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next slide' }))
 
     const images = Array.from(container.querySelectorAll('img'))
+    const frame = images.find((image) => image.classList.contains('hero-slide-fade'))?.parentElement
+
     expect(images).toHaveLength(2)
     expect(images.every((image) => !image.classList.contains('object-cover'))).toBe(true)
-    expect(images.some((image) => image.classList.contains('object-contain'))).toBe(true)
+    expect(images.every((image) => image.classList.contains('object-contain'))).toBe(true)
+    expect(frame?.className).not.toMatch(/aspect-/)
   })
 })
