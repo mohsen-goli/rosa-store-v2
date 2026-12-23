@@ -9,7 +9,10 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:migrations": "node --experimental-strip-types scripts/verify-migrations.mjs",
+    "verify:unit": "node --experimental-strip-types scripts/verify-unit.mjs",
+    "verify": "npm run verify:unit && npm run verify:migrations"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
@@ -31,6 +34,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
+    "embedded-postgres": "17.12.0-beta.19",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",

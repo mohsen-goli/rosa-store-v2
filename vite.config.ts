@@ -6,10 +6,14 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig(async ({ mode }) => {
   const plugins = [react(), tailwindcss()];
   try {
-    // @ts-expect-error optional local module
+    // Optional, developer-local plugin. The file is intentionally not committed,
+    // so the import only succeeds on machines that provide it.
+    // @ts-expect-error -- module is resolved at runtime on those machines only
     const m = await import('./.vite-source-tags.js');
     plugins.push(m.sourceTags());
-  } catch { /* optional local module not present */ }
+  } catch {
+    // Plugin absent: nothing to add.
+  }
 
   const env = loadEnv(mode, process.cwd(), ['VITE_', 'NEXT_PUBLIC_']);
   const processEnvDefines: Record<string, string> = {};

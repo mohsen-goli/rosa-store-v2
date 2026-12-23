@@ -1,4 +1,5 @@
 ﻿import { supabase, hasSupabase } from './supabase'
+import { irrToUsdAmount } from './pricing'
 import type {
   CatalogProduct,
   Lang,
@@ -65,13 +66,13 @@ function mapVariant(row: VariantRow): ProductVariant {
     { market: 'iran', currency: 'IRR', amount: Number(row.price_irr) },
   ]
 
-  // Every active variant must have an international price. When an
-  // explicit USD price is not stored, derive it from the canonical IRR price.
-  // Exchange rate confirmed for ROSA: 1 USD = 2,500,000 IRR.
+  // Every active variant must have an international price. When an explicit
+  // USD price is not stored, derive it from the canonical IRR price with the
+  // same rate create_order_secure() uses (see src/lib/pricing.ts).
   const usdAmount =
     row.price_usd_cents !== null
       ? Number(row.price_usd_cents) / 100
-      : Number(row.price_irr) / 2_500_000
+      : irrToUsdAmount(Number(row.price_irr))
 
   prices.push({
     market: 'international',
@@ -220,30 +221,43 @@ export async function fetchMarketSettings(): Promise<MarketSettings[]> {
   })) as MarketSettings[]
 }
 
+/**
+ * Live catalog updates.
+ *
+ * Only `products` and `product_variants` are enabled on the `supabase_realtime`
+ * publication (see supabase/migrations/20261218093000_realtime_catalog_publication.sql).
+ * Subscribing to tables that are not published is silently useless, which is
+ * why brands / translations / images are no longer subscribed here: they change
+ * rarely and are re-read on navigation.
+ *
+ * A single order can emit several row events (order + item + stock update), so
+ * notifications are coalesced into one refetch per burst.
+ */
 export function subscribeCatalog(onChange: () => void): () => void {
   if (!hasSupabase || !supabase) return () => {}
 
-  const tables = [
-    'products',
-    'brands',
-    'product_translations',
-    'product_variants',
-    'product_images',
-  ]
+  const tables = ['products', 'product_variants']
+
+  let pending: ReturnType<typeof setTimeout> | null = null
+  const schedule = () => {
+    if (pending) clearTimeout(pending)
+    pending = setTimeout(() => {
+      pending = null
+      onChange()
+    }, 400)
+  }
 
   const channel = supabase.channel('rosa-v2-catalog')
 
   for (const table of tables) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table },
-      onChange,
-    )
+    channel.on('postgres_changes', { event: '*', schema: 'public', table }, schedule)
   }
 
   channel.subscribe()
 
   return () => {
+    if (pending) clearTimeout(pending)
+    pending = null
     void supabase?.removeChannel(channel)
   }
 }

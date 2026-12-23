@@ -6,6 +6,7 @@ import { useCatalog } from "../CatalogContext";
 import { useCart } from "../CartContext";
 import { useStore } from "../store";
 import type { CatalogProduct, Lang } from "../types/catalog";
+import { discountedUnitPrice } from "../lib/pricing";
 
 type Props = {
   product: CatalogProduct;
@@ -49,7 +50,7 @@ export default function CatalogProductCard({ product }: Props) {
   const price = variant?.prices.find((item) => item.market === market);
 
   const discount = variant?.discountPercent ?? 0;
-  const finalPrice = price ? price.amount * (1 - discount / 100) : null;
+  const finalPrice = price ? discountedUnitPrice(price.amount, discount, price.currency) : null;
 
   const outOfStock = !variant || !variant.isActive || variant.stock <= 0;
   const image = product.images[0];

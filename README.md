@@ -25,20 +25,55 @@ If `.env.local` is missing, the storefront runs on a local demo catalog
 (`src/data.ts`) with `localStorage` persistence — every button still works,
 but nothing is written to a database.
 
+### Checks
+
+```bash
+npm run build          # tsc -b + sitemap + vite build
+npm run lint           # eslint
+npm test               # vitest + React Testing Library (19 tests)
+npm run verify         # 177 offline assertions (see below)
+```
+
+`npm run verify` is the safety net for the money path and the pending
+migrations. It needs no network and never touches Supabase:
+
+* `npm run verify:unit` — 113 pure checks on the shared money helpers
+  (`src/lib/pricing.ts`), the persisted checkout attempt
+  (`src/lib/checkout-attempt.ts`) and the idempotency rollout policy
+  (`src/lib/order-rpc.ts`).
+* `npm run verify:migrations` — boots a throw-away PostgreSQL 17.12, applies
+  every `supabase/migrations/20261218*` file and asserts 64 behaviours: stock
+  deduction, retry de-duplication under a real race, exactly-once restock,
+  cancellation rules, the anon/authenticated/admin/service_role privilege
+  matrix, and client-vs-server price parity.
+
+Read [`docs/database.md`](./docs/database.md) before touching the database.
+
 ---
 
 ## Connecting to Supabase (goes dynamic)
 
 1. **Create a project** on <https://supabase.com> (or reuse your existing
    ROSA project).
-2. **Run the schema** in the Supabase SQL editor — the whole file is in
-   [`SUPABASE_SCHEMA.sql`](./SUPABASE_SCHEMA.sql). It creates:
-   - `products`, `profiles`, `orders`, `order_items`, `wishlists`,
-     `newsletter_subscribers`
-   - A `handle_new_user` trigger that auto-creates a `profiles` row on
-     sign-up.
-   - Row-Level-Security policies (anon can read active products, users can
-     read/write only their own data).
+2. **Schema and migrations** — the live project is the source of truth, not a
+   single SQL file. Read [`docs/database.md`](./docs/database.md) for the
+   verified inventory and the migration runbook, then apply changes from
+   [`supabase/migrations/`](./supabase/migrations/README.md) in filename order.
+   [`SUPABASE_SCHEMA.sql`](./SUPABASE_SCHEMA.sql) is an outdated v1 draft kept
+   only as a tombstone — **do not run it**.
+
+   Migrations still pending review/apply on this branch:
+
+   - `20261218090000_order_stock_idempotency` — atomic stock deduction,
+     per-user idempotency key, one-shot restock on cancellation
+   - `20261218091000_least_privilege_grants` — removes the blanket `anon` /
+     `authenticated` grants
+   - `20261218092000_profile_role_guard` — blocks self-service `profiles.role`
+     changes
+   - `20261218093000_realtime_catalog_publication` — publishes the catalog
+     tables the storefront subscribes to
+   - `20261218094000_default_privileges` — stops future objects in `public`
+     from inheriting `anon`/`authenticated` grants
 3. **Environment variables** — add them to `.env.local` and to your host
    (Vercel → Project Settings → Environment Variables):
 
@@ -50,10 +85,12 @@ but nothing is written to a database.
    Never put the `service_role` key in the frontend. The anon key is
    browser-safe because RLS enforces access.
 
-4. **Products in the admin dashboard** — your existing dashboard writes to
-   `public.products`. The storefront reads from the same table and
-   subscribes to Realtime, so every price / stock / activation change is
-   reflected immediately.
+4. **Products in the admin dashboard** — the ROSA Admin app writes
+   `public.products`, `product_translations`, `product_variants` and
+   `product_images` directly with the signed-in admin's JWT. The storefront
+   reads the same tables and subscribes to Realtime on `products` and
+   `product_variants`, so price / stock / activation changes propagate as soon
+   as the catalog tables are published (migration `20261218093000`).
 
 ---
 
@@ -67,9 +104,13 @@ but nothing is written to a database.
 | `src/i18n.ts`              | fa / en / ar dictionaries + `<html lang/dir>` effect.   |
 | `src/pages/`               | `Home`, `Shop`, `ProductDetail`, `Cart`, `Checkout`, `Account`, `Wishlist`, `Magazine`, `Contact`. |
 | `src/components/`          | Header, Footer, LangSwitcher, ProductCard, Hero, etc.    |
-| `SUPABASE_SCHEMA.sql`      | DDL + RLS, ready to paste into Supabase.                 |
+| `docs/database.md`         | Live schema inventory, drift register, migration runbook. |
+| `supabase/migrations/`     | Forward-only SQL migrations (some still pending review).  |
 
-Realtime subscription is wired in `StoreProvider` → `subscribeProducts`.
+Realtime catalog updates are wired in `CatalogProvider` →
+`subscribeCatalog` (`src/lib/catalog-db.ts`), subscribed to `products` and
+`product_variants` and debounced to one refetch per burst. Realtime for the
+admin dashboard uses `orders` / `order_items`.
 
 ---
 

@@ -17,6 +17,7 @@ import { useI18n } from "../i18n";
 import CatalogProductCard from "../components/CatalogProductCard";
 import ProductReviews from "../components/ProductReviews";
 import { localizeDigits } from "../lib/utils";
+import { discountedUnitPrice } from "../lib/pricing";
 
 function formatMarketPrice(
   amount: number,
@@ -83,15 +84,11 @@ export default function ProductDetail() {
   );
 
   const finalPrice = marketPrice
-    ? marketPrice.currency === "USD"
-      ? Math.round(
-          marketPrice.amount *
-            (1 - selectedVariant.discountPercent / 100) *
-            100,
-        ) / 100
-      : Math.round(
-          marketPrice.amount * (1 - selectedVariant.discountPercent / 100),
-        )
+    ? discountedUnitPrice(
+        marketPrice.amount,
+        selectedVariant.discountPercent,
+        marketPrice.currency,
+      )
     : null;
 
   const outOfStock = !selectedVariant || selectedVariant.stock <= 0;

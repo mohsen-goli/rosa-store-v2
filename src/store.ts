@@ -1,23 +1,24 @@
-// Unified store: products + cart + wishlist + auth + orders.
+// Legacy provider: catalog snapshot, wishlist, auth, order history and toasts.
+// The cart is NOT here. src/CartContext.tsx is the single cart (key `rosa:v2:cart`,
+// market-scoped, stock-bounded); a second cart in this file was only reachable
+// from the unused ProductCard component and has been removed.
 // - When `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are set, reads/writes
 //   go through Supabase (products table, auth, orders/order_items, wishlists).
 // - Without them, we fall back to the local demo catalog + localStorage so
 //   every button still works for a preview.
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useState,
+  createContext, useCallback, useContext, useEffect, useState,
   type ReactNode, createElement,
 } from 'react'
 import { products as fallbackProducts, type Product } from './data'
 import { supabase, hasSupabase } from './lib/supabase'
 import {
-  fetchProducts, subscribeProducts,
+  fetchProducts,
   authSignIn, authSignUp, authSignOut,
-  createOrder, fetchMyOrders,
+  fetchMyOrders,
   fetchWishlist, addWish, removeWish,
   subscribeNewsletter,
 } from './lib/db'
-
-export type CartItem = { productId: string; qty: number }
 
 export type Order = {
   id: string
@@ -36,26 +37,15 @@ type StoreCtx = {
   // data
   products: Product[]
   loadingProducts: boolean
-  cart: CartItem[]
   wishlist: string[]
   user: User | null
   orders: Order[]
   toasts: Toast[]
   supabaseReady: boolean
 
-  // cart
-  addToCart: (productId: string, qty?: number) => void
-  removeFromCart: (productId: string) => void
-  setQty: (productId: string, qty: number) => void
-  clearCart: () => void
-
   // wishlist
   toggleWish: (productId: string) => void
   isWished: (productId: string) => boolean
-
-  // derived
-  cartCount: number
-  cartSubtotal: number
 
   // auth
   login: (email: string, password: string) => Promise<void>
@@ -63,7 +53,6 @@ type StoreCtx = {
   logout: () => Promise<void>
 
   // orders / lookups
-  placeOrder: (customer: Order['customer']) => Promise<Order>
   getProduct: (id: string) => Product | undefined
   subscribeToNewsletter: (email: string, lang: string) => Promise<void>
   toast: (message: string, kind?: 'ok' | 'error') => void
@@ -99,14 +88,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     load()
-    // Realtime: any change in `products` table triggers a refetch
-    const unsub = subscribeProducts(load)
-    return () => { cancelled = true; unsub() }
+    // Realtime for the catalog lives in CatalogContext (src/lib/catalog-db.ts).
+    // The legacy provider keeps a one-shot read only, so the storefront does not
+    // run two competing refetch loops once `products` is published.
+    return () => { cancelled = true }
   }, [])
-
-  // --------- cart (always local-persisted) ---------
-  const [cart, setCart] = useState<CartItem[]>(() => read('rosa:cart', [] as CartItem[]))
-  useEffect(() => write('rosa:cart', cart), [cart])
 
   // --------- wishlist (local + synced per user) ---------
   const [wishlist, setWishlist] = useState<string[]>(() =>
@@ -183,36 +169,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const getProduct = useCallback((id: string) => products.find(p => p.id === id), [products])
 
-  // --------- cart ops ---------
-  const addToCart = useCallback((productId: string, qty = 1) => {
-    const p = products.find(x => x.id === productId)
-    if (!p) return
-    if (p.stock <= 0) { toast('Out of stock', 'error'); return }
-    setCart(c => {
-      const existing = c.find(i => i.productId === productId)
-      const nextQty = Math.min(p.stock, (existing?.qty ?? 0) + qty)
-      if (existing) return c.map(i => i.productId === productId ? { ...i, qty: nextQty } : i)
-      return [...c, { productId, qty: nextQty }]
-    })
-    toast('added')
-  }, [products, toast])
-
-  const removeFromCart = useCallback((productId: string) => {
-    setCart(c => c.filter(i => i.productId !== productId))
-  }, [])
-
-  const setQty = useCallback((productId: string, qty: number) => {
-    const p = products.find(x => x.id === productId)
-    if (!p) return
-    setCart(c => c.flatMap(i => {
-      if (i.productId !== productId) return [i]
-      const bounded = Math.max(0, Math.min(p.stock, qty))
-      return bounded === 0 ? [] : [{ ...i, qty: bounded }]
-    }))
-  }, [products])
-
-  const clearCart = useCallback(() => setCart([]), [])
-
   // --------- wishlist ops ---------
   const toggleWish = useCallback((productId: string) => {
     setWishlist(w => {
@@ -224,14 +180,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
   }, [user?.id])
   const isWished = useCallback((productId: string) => wishlist.includes(productId), [wishlist])
-
-  // --------- derived ---------
-  const cartCount    = useMemo(() => cart.reduce((n, i) => n + i.qty, 0), [cart])
-  const cartSubtotal = useMemo(() => cart.reduce((s, i) => {
-    const p = products.find(x => x.id === i.productId); if (!p) return s
-    const unit = p.discount ? Math.round(p.price * (100 - p.discount) / 100) : p.price
-    return s + unit * i.qty
-  }, 0), [cart, products])
 
   // --------- auth ops ---------
   const login = useCallback(async (email: string, password: string) => {
@@ -275,47 +223,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setWishlist([])
   }, [])
 
-  // --------- orders ---------
-  const placeOrder = useCallback(async (customer: Order['customer']): Promise<Order> => {
-    const items = cart.map(i => {
-      const p = products.find(x => x.id === i.productId)!
-      const price = p.discount ? Math.round(p.price * (100 - p.discount) / 100) : p.price
-      return {
-        productId: i.productId,
-        qty: i.qty,
-        price,
-        productSnapshot: {
-          productId: p.id,
-          title: p.title,
-          brand: p.brand,
-          category: p.category,
-          images: p.images,
-        },
-      }
-    })
-    const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0)
-    const shipping = subtotal >= 500_000 ? 0 : 45_000
-    const code = 'ROS-' + Math.random().toString(36).slice(2, 8).toUpperCase()
-    const total = subtotal + shipping
-
-    if (hasSupabase && user?.id) {
-      try {
-        await createOrder({ code, subtotal, shipping, total, customer, items })
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : 'order failed'
-        toast(msg, 'error'); throw e
-      }
-    } else if (hasSupabase && !user?.id) {
-      toast('Please sign in to place an order', 'error')
-      throw new Error('auth_required')
-    }
-
-    const order: Order = { id: code, createdAt: Date.now(), items, total, shipping, customer, status: 'pending' }
-    setOrders(o => [order, ...o])
-    setCart([])
-    return order
-  }, [cart, products, user?.id, toast])
-
   const subscribeToNewsletter = useCallback(async (email: string, lang: string) => {
     try { await subscribeNewsletter(email, lang); toast('Subscribed') }
     catch (e: unknown) {
@@ -326,13 +233,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value: StoreCtx = {
     products, loadingProducts,
-    cart, wishlist, user, orders, toasts,
+    wishlist, user, orders, toasts,
     supabaseReady: hasSupabase,
-    addToCart, removeFromCart, setQty, clearCart,
     toggleWish, isWished,
-    cartCount, cartSubtotal,
     login, register, logout,
-    placeOrder, getProduct,
+    getProduct,
     subscribeToNewsletter, toast,
   }
 

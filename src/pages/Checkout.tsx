@@ -7,6 +7,13 @@ import { useCatalog } from "../CatalogContext";
 import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import { createOrder } from "../lib/db";
+import { cartSignature, createIdempotencyKey } from "../lib/checkout-key";
+import {
+  browserStore,
+  clearCheckoutAttempt,
+  resolveCheckoutAttempt,
+} from "../lib/checkout-attempt";
+import { discountedUnitPrice, marketTotals } from "../lib/pricing";
 
 function formatMoney(amount: number, currency: "IRR" | "USD", lang: string) {
   return new Intl.NumberFormat(
@@ -50,6 +57,12 @@ export default function Checkout() {
   });
   const [errors, setErrors] = useState<Record<string, boolean>>({});
 
+  // The idempotency attempt is persisted (localStorage), not held in a ref: it
+  // has to survive a page reload, a second tab and the browser being closed
+  // mid-request, otherwise a retry becomes a duplicate order.
+  const attemptStore = useMemo(() => browserStore(), []);
+  const userId = user?.id ?? null;
+
   const currency = currentMarketSettings?.currency ?? (market === "iran" ? "IRR" : "USD");
   const cartLines = useMemo(
     () =>
@@ -58,7 +71,11 @@ export default function Checkout() {
         const variant = product?.variants.find((entry) => entry.id === item.variantId);
         const marketPrice = variant?.prices.find((price) => price.market === market);
         const unitPrice = marketPrice
-          ? marketPrice.amount * (1 - (variant?.discountPercent ?? 0) / 100)
+          ? discountedUnitPrice(
+              marketPrice.amount,
+              variant?.discountPercent ?? 0,
+              marketPrice.currency,
+            )
           : null;
         return {
           item,
@@ -81,11 +98,22 @@ export default function Checkout() {
       variant.stock < item.qty,
   );
 
-  const subtotal = cartLines.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0);
-  const shippingFee = currentMarketSettings?.shippingFee ?? 0;
-  const freeThreshold = currentMarketSettings?.freeShippingThreshold ?? null;
-  const shipping = freeThreshold !== null && subtotal >= freeThreshold ? 0 : shippingFee;
-  const total = subtotal + shipping;
+  // Same formula as create_order_secure(), so the summary the customer approves
+  // is the amount the database will charge.
+  const { subtotal, shipping, total } = marketTotals(
+    cartLines.flatMap((line) =>
+      line.unitPrice === null ? [] : [{ unitPrice: line.unitPrice, quantity: line.item.qty }],
+    ),
+    currency,
+    currentMarketSettings?.shippingFee ?? 0,
+    currentMarketSettings?.freeShippingThreshold ?? null,
+  );
+
+  const signature = useMemo(
+    () => cartSignature(items, market),
+    [items, market],
+  );
+
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -125,15 +153,26 @@ export default function Checkout() {
         qty: item.qty,
       }));
 
+      // Same cart + same market => same key, including after a reload or from a
+      // second tab. A changed cart or market resolves to a different slot.
+      const { key: idempotencyKey } = resolveCheckoutAttempt(attemptStore, signature, userId, {
+        generate: createIdempotencyKey,
+      });
+
       const orderCode = await createOrder({
         customer: {
           ...form,
           market,
           currency,
         },
+        idempotencyKey,
         items: orderItems,
       });
 
+      // Only a confirmed success clears the attempt. A failed or ambiguous
+      // response keeps it, so the retry reuses the key and the database returns
+      // the original order instead of charging/creating a second one.
+      clearCheckoutAttempt(attemptStore, signature, userId, { key: idempotencyKey });
       clearMarketCart();
       setDone(orderCode);
     } catch (error) {
@@ -144,10 +183,15 @@ export default function Checkout() {
           : error instanceof Error
             ? error.message
             : String(error);
+      const outdated = details.includes("order_rpc_outdated");
       setSubmitErr(
-        lang === "fa"
-          ? `ثبت سفارش انجام نشد: ${details || "خطای نامشخص"}`
-          : `Order could not be placed: ${details || "Unknown error"}`,
+        outdated
+          ? lang === "fa"
+            ? "سرویس ثبت سفارش در حال به‌روزرسانی است. لطفاً چند لحظه بعد دوباره تلاش کنید."
+            : "Our order service is being updated. Please try again in a moment."
+          : lang === "fa"
+            ? `ثبت سفارش انجام نشد: ${details || "خطای نامشخص"}`
+            : `Order could not be placed: ${details || "Unknown error"}`,
       );
     } finally {
       setSubmitting(false);
