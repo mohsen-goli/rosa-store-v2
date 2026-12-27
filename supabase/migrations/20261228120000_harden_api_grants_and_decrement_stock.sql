@@ -317,3 +317,19 @@ with check (
 );
 
 -- Column-level grants above intentionally omit the role column.
+
+-- Prevent future public-schema objects from silently inheriting broad API grants.
+-- PostgreSQL default privileges are creator-specific, so cover both roles used
+-- by this project for migrations/object creation.
+alter default privileges for role postgres in schema public
+  revoke all on tables from anon, authenticated;
+alter default privileges for role supabase_admin in schema public
+  revoke all on tables from anon, authenticated;
+alter default privileges for role postgres in schema public
+  revoke all on sequences from anon, authenticated;
+alter default privileges for role supabase_admin in schema public
+  revoke all on sequences from anon, authenticated;
+alter default privileges for role postgres in schema public
+  revoke all on functions from anon, authenticated;
+alter default privileges for role supabase_admin in schema public
+  revoke all on functions from anon, authenticated;
