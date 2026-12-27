@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { LogOut, Package2, User as UserIcon, Loader2 } from 'lucide-react'
 import { useStore } from '../store'
