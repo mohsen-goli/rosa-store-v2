@@ -25,9 +25,9 @@ jobs:
         run: npm ci
       - name: Run ESLint
         run: npm run lint
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
       - name: Run unit & component tests
         run: npm test
       - name: Build storefront
         run: npm run build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
