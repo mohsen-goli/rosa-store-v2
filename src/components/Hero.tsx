@@ -150,10 +150,10 @@ export default function Hero() {
       <link rel="preload" as="image" href={slides[0].image} fetchPriority="high" />
       <section className="max-w-7xl mx-auto px-4 pt-5 md:pt-7">
       <div
-        className="relative isolate aspect-[4/3] sm:aspect-[16/7] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
+        className="relative isolate aspect-[16/9] sm:aspect-[16/7] lg:aspect-[3/1] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
       >
-        {/* Keep the original banner crop and responsive frame. */}
+        {/* Match the panoramic 3:1 source on desktop; use a wider frame on mobile to reduce zoom and cropping. */}
         {previousIndex !== null && (
           <img
             key={`previous-${slides[previousIndex].id}`}
