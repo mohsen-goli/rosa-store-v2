@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { LogOut, Package2, User as UserIcon, Loader2 } from 'lucide-react'
 import { useStore } from '../store'
 import { useI18n } from '../i18n'
