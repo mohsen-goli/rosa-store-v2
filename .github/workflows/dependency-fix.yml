@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Apply non-breaking security updates
-        run: npm audit fix
+        run: npm audit fix || echo "::warning::Some remaining advisories require major-version upgrades; compatible fixes will still be committed."
       - name: Commit updated dependency lockfile
         run: |
           if git diff --quiet -- package.json package-lock.json; then
