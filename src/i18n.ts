@@ -365,7 +365,7 @@ const dicts: Record<Lang, Dict> = {
     'nav.magazine': 'مجلة روزا',
     'nav.contact':  'تواصل معنا',
 
-    'top.freeShip': 'شحن مجاني للطلبات فوق ٥٠٠ ألف',
+    'top.freeShip': 'الشحن متاح مجاناً',
     'top.country':  'شحن إلى جميع المدن',
     'top.track':    'تتبع الطلب',
     'top.faq':      'الأسئلة الشائعة',
