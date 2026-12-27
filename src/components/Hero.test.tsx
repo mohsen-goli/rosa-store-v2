@@ -31,7 +31,7 @@ describe('Hero banner image sizing', () => {
     const image = screen.getByRole('img', { name: 'زیبایی، امضای توست.' })
     const frame = image.parentElement
 
-    expect(frame).toHaveClass('aspect-[4/3]', 'sm:aspect-[16/7]')
+    expect(frame).toHaveClass('aspect-[16/9]', 'sm:aspect-[16/7]', 'lg:aspect-[3/1]')
     expect(frame).not.toHaveClass('bg-[#d8c9bd]')
     expect(image).toHaveClass('absolute', 'inset-0', 'h-full', 'w-full', 'object-cover')
     expect(image).not.toHaveClass('object-contain')
