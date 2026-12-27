@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useI18n } from "../i18n";
 
@@ -115,6 +115,9 @@ export default function Hero() {
   const nav = useNavigate();
   const [i, setI] = useState(0);
   const [previousIndex, setPreviousIndex] = useState<number | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
 
   const goTo = (index: number) => {
     if (index === i) return;
@@ -132,9 +135,10 @@ export default function Hero() {
   const previous = () => goTo((i - 1 + slides.length) % slides.length);
 
   useEffect(() => {
+    if (isPaused || isHovered || isFocused) return;
     const timer = window.setTimeout(next, 5500);
     return () => window.clearTimeout(timer);
-  }, [i]);
+  }, [i, isPaused, isHovered, isFocused]);
 
   useEffect(() => {
     if (previousIndex === null) return;
@@ -152,6 +156,10 @@ export default function Hero() {
       <div
         className="relative isolate aspect-[16/9] sm:aspect-[16/7] lg:aspect-[3/1] overflow-hidden rounded-2xl md:rounded-3xl text-white shadow-xl"
         dir={dir}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onFocusCapture={() => setIsFocused(true)}
+        onBlurCapture={() => setIsFocused(false)}
       >
         {/* Match the panoramic 3:1 source on desktop; use a wider frame on mobile to reduce zoom and cropping. */}
         {previousIndex !== null && (
@@ -231,6 +239,15 @@ export default function Hero() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setIsPaused(value => !value)}
+              aria-label={isPaused ? (lang === "fa" ? "ادامه پخش اسلایدر" : lang === "ar" ? "استئناف عرض الشرائح" : "Resume slideshow") : (lang === "fa" ? "توقف اسلایدر" : lang === "ar" ? "إيقاف عرض الشرائح" : "Pause slideshow")}
+              aria-pressed={isPaused}
+              className="w-7 h-7 sm:w-9 sm:h-9 rounded-full border border-white/50 bg-black/25 hover:bg-white hover:text-black flex items-center justify-center transition"
+            >
+              {isPaused ? <Play size={13} /> : <Pause size={13} />}
+            </button>
             {slides.map((slide, index) => (
               <button
                 key={slide.id}

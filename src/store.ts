@@ -12,6 +12,7 @@ import { supabase, hasSupabase } from './lib/supabase'
 import {
   fetchProducts, subscribeProducts,
   authSignIn, authSignUp, authSignOut,
+  authSendPasswordReset, authUpdatePassword,
   createOrder, fetchMyOrders,
   fetchWishlist, addWish, removeWish,
   subscribeNewsletter,
@@ -60,6 +61,8 @@ type StoreCtx = {
   // auth
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, name: string) => Promise<boolean>
+  sendPasswordReset: (email: string) => Promise<void>
+  updatePassword: (password: string) => Promise<void>
   logout: () => Promise<void>
 
   // orders / lookups
@@ -268,6 +271,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return false
   }, [toast])
 
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await authSendPasswordReset(email.trim())
+  }, [])
+
+  const updatePassword = useCallback(async (password: string) => {
+    await authUpdatePassword(password)
+    toast('Password updated successfully')
+  }, [toast])
+
   const logout = useCallback(async () => {
     if (hasSupabase) await authSignOut()
     setUser(null)
@@ -331,7 +343,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     addToCart, removeFromCart, setQty, clearCart,
     toggleWish, isWished,
     cartCount, cartSubtotal,
-    login, register, logout,
+    login, register, sendPasswordReset, updatePassword, logout,
     placeOrder, getProduct,
     subscribeToNewsletter, toast,
   }

@@ -23,7 +23,7 @@ const dicts: Record<Lang, Dict> = {
     'nav.magazine': 'مجله زیبایی',
     'nav.contact':  'تماس',
 
-    'top.freeShip': 'ارسال رایگان سفارش بالای ۵۰۰ هزار تومان',
+    'top.freeShip': 'ارسال رایگان',
     'top.country':  'ارسال به سراسر کشور',
     'top.track':    'پیگیری سفارش',
     'top.faq':      'سوالات متداول',
@@ -194,7 +194,7 @@ const dicts: Record<Lang, Dict> = {
     'nav.magazine': 'Journal',
     'nav.contact':  'Contact',
 
-    'top.freeShip': 'Free shipping on orders over $50',
+    'top.freeShip': 'Free shipping available',
     'top.country':  'We ship nationwide',
     'top.track':    'Track order',
     'top.faq':      'FAQ',
@@ -365,7 +365,7 @@ const dicts: Record<Lang, Dict> = {
     'nav.magazine': 'مجلة روزا',
     'nav.contact':  'تواصل معنا',
 
-    'top.freeShip': 'شحن مجاني للطلبات فوق ٥٠٠ ألف',
+    'top.freeShip': 'الشحن متاح مجاناً',
     'top.country':  'شحن إلى جميع المدن',
     'top.track':    'تتبع الطلب',
     'top.faq':      'الأسئلة الشائعة',

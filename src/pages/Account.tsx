@@ -1,18 +1,23 @@
-import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { LogOut, Package2, User as UserIcon, Loader2 } from 'lucide-react'
 import { useStore } from '../store'
 import { useI18n } from '../i18n'
 import { formatPrice, localizeDigits } from '../lib/utils'
 
 export default function Account() {
-  const { user, login, register, logout, orders, supabaseReady } = useStore()
+  const { user, login, register, sendPasswordReset, updatePassword, logout, orders, supabaseReady } = useStore()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { t, lang } = useI18n()
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login')
+  const [newPassword, setNewPassword] = useState('')
+  const isRecovery = searchParams.get('reset') === '1'
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => { if (isRecovery) setMode('reset') }, [isRecovery])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -42,12 +47,30 @@ export default function Account() {
     } finally { setLoading(false) }
   }
 
-  if (!user) {
+  const sendReset = async (e: FormEvent) => {
+    e.preventDefault(); setErr(null); setNotice(null)
+    if (!form.email.trim()) { setErr(lang === 'fa' ? 'ایمیل را وارد کن.' : 'Enter your email address.'); return }
+    setLoading(true)
+    try { await sendPasswordReset(form.email); setNotice(lang === 'fa' ? 'اگر این ایمیل حساب داشته باشد، لینک بازیابی ارسال می‌شود. ایمیلت را بررسی کن.' : 'If an account exists for this email, a recovery link has been sent. Check your inbox.') }
+    catch (error) { setErr(error instanceof Error ? error.message : 'Could not send recovery email.') }
+    finally { setLoading(false) }
+  }
+
+  const saveNewPassword = async (e: FormEvent) => {
+    e.preventDefault(); setErr(null); setNotice(null)
+    if (newPassword.length < 8) { setErr(lang === 'fa' ? 'رمز عبور باید حداقل ۸ کاراکتر باشد.' : 'Password must be at least 8 characters.'); return }
+    setLoading(true)
+    try { await updatePassword(newPassword); setNotice(lang === 'fa' ? 'رمز عبور با موفقیت تغییر کرد. حالا می‌توانی وارد شوی.' : 'Password updated. You can now sign in.'); setMode('login'); setNewPassword(''); setSearchParams({}) }
+    catch (error) { setErr(error instanceof Error ? error.message : 'Could not update password.') }
+    finally { setLoading(false) }
+  }
+
+  if (!user || mode === 'reset') {
     return (
       <div className="max-w-md mx-auto px-4 py-10">
         <div className="bg-white border border-ink-100 rounded-3xl p-8">
           <h1 className="text-2xl font-extrabold text-ink-900 mb-1" style={{fontFamily:'var(--font-serif)'}}>
-            {mode === 'login' ? t('account.login') : t('account.register')}
+            {mode === 'login' ? t('account.login') : mode === 'register' ? t('account.register') : mode === 'forgot' ? (lang === 'fa' ? 'بازیابی رمز عبور' : 'Reset password') : (lang === 'fa' ? 'انتخاب رمز جدید' : 'Choose a new password')}
           </h1>
           <p className="text-ink-500 text-sm mb-6">{t('account.needLogin')}</p>
 
@@ -57,6 +80,19 @@ export default function Account() {
             </div>
           )}
 
+          {mode === 'reset' ? (
+            <form onSubmit={saveNewPassword} className="space-y-3">
+              <input required minLength={8} type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder={lang === 'fa' ? 'رمز جدید (حداقل ۸ کاراکتر)' : 'New password (at least 8 characters)'} className="w-full bg-sand border border-ink-100 rounded-xl px-3 py-3 text-sm" />
+              {notice && <div className="text-xs text-emerald-700">{notice}</div>}{err && <div className="text-xs text-red-600">{err}</div>}
+              <button disabled={loading} className="w-full bg-brand-500 text-white font-bold h-12 rounded-full">{lang === 'fa' ? 'ذخیره رمز جدید' : 'Save new password'}</button>
+            </form>
+          ) : mode === 'forgot' ? (
+            <form onSubmit={sendReset} className="space-y-3">
+              <input required type="email" value={form.email} onChange={e => setForm(f => ({...f,email:e.target.value}))} placeholder={t('account.email')} className="w-full bg-sand border border-ink-100 rounded-xl px-3 py-3 text-sm" />
+              {notice && <div className="text-xs text-emerald-700">{notice}</div>}{err && <div className="text-xs text-red-600">{err}</div>}
+              <button disabled={loading} className="w-full bg-brand-500 text-white font-bold h-12 rounded-full">{lang === 'fa' ? 'ارسال لینک بازیابی' : 'Send recovery link'}</button>
+            </form>
+          ) : (
           <form onSubmit={submit} className="space-y-3">
             {mode === 'register' && (
               <input
@@ -85,11 +121,14 @@ export default function Account() {
               {mode === 'login' ? t('account.loginCta') : t('account.regCta')}
             </button>
           </form>
-          <div className="mt-4 text-center text-sm text-ink-500">
+          )}
+          {mode === 'login' && <button type="button" onClick={() => { setMode('forgot'); setErr(null); setNotice(null) }} className="mt-3 w-full text-sm text-brand-500">{lang === 'fa' ? 'رمز عبور را فراموش کرده‌ام' : 'Forgot password?'}</button>}
+          {(mode === 'forgot' || mode === 'reset') && <button type="button" onClick={() => { setMode('login'); setErr(null); setNotice(null); setSearchParams({}) }} className="mt-3 w-full text-sm text-brand-500">{lang === 'fa' ? 'بازگشت به ورود' : 'Back to sign in'}</button>}
+          {mode !== 'forgot' && mode !== 'reset' && <div className="mt-4 text-center text-sm text-ink-500">
             <button onClick={() => { setMode(m => m === 'login' ? 'register' : 'login'); setErr(null); setNotice(null) }} className="text-brand-500 hover:text-brand-700">
               {mode === 'login' ? t('account.register') : t('account.login')}
             </button>
-          </div>
+          </div>}
         </div>
       </div>
     )
