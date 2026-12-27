@@ -12,6 +12,7 @@ import { supabase, hasSupabase } from './lib/supabase'
 import {
   fetchProducts, subscribeProducts,
   authSignIn, authSignUp, authSignOut,
+  authSendPasswordReset, authUpdatePassword,
   createOrder, fetchMyOrders,
   fetchWishlist, addWish, removeWish,
   subscribeNewsletter,
