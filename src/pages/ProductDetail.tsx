@@ -236,7 +236,7 @@ export default function ProductDetail() {
             </span>
           </div>
 
-          {activeVariants.length > 0 && (
+          {activeVariants.length > 1 && (
             <div className="mt-6">
               <h3 className="text-sm font-bold text-ink-800 mb-3">
                 {lang === "fa"
@@ -306,12 +306,6 @@ export default function ProductDetail() {
               </span>
             )}
           </div>
-
-          {selectedVariant && (
-            <div className="mt-2 text-xs text-ink-400">
-              SKU: {selectedVariant.sku}
-            </div>
-          )}
 
           <div className="mt-6 flex items-center gap-4">
             <div className="flex items-center gap-2 bg-sand rounded-full p-1">
